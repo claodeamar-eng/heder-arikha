@@ -117,6 +117,17 @@ async function api(req, res, parts, url) {
       if (f) { f.snap = name; saveProject(p); }
       return send(res, 200, { snap: name, rev: p.rev });
     }
+    if (c === 'attach' && M === 'POST') {
+      const fix = String(url.searchParams.get('fix') || '').replace(/[^a-z0-9]/gi, '');
+      const f = p.fixes.find((x) => x.id === fix);
+      if (!f) return fail(res, 400, 'קודם מוסיפים את התיקון, ואז מצרפים קובץ');
+      const raw = String(url.searchParams.get('name') || 'file').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(-80) || 'file';
+      fs.mkdirSync(path.join(projDir(p.id), 'attachments'), { recursive: true });
+      const name = `attachments/${fix}-${Date.now().toString(36)}-${raw}`;
+      fs.writeFileSync(path.join(projDir(p.id), name), await readBody(req, 200 * 1024 * 1024));
+      f.files = [...(f.files || []), { file: name, name: raw }];
+      return send(res, 200, saveProject(p));
+    }
     if (c === 'take' && M === 'POST') {
       const s = +url.searchParams.get('s'), e = +url.searchParams.get('e');
       const ext = /mp4|aac|m4a/.test(req.headers['content-type'] || '') ? '.m4a' : /ogg/.test(req.headers['content-type'] || '') ? '.ogg' : '.webm';

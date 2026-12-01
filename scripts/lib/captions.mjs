@@ -41,6 +41,22 @@ function fromSrtVtt(raw) {
   return out;
 }
 
+// Scenes: [{"start":0,"end":2.8,"name":"פתיחה"}, ...]  (or {"scenes":[...]})
+export function parseScenesFile(file) {
+  const j = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
+  const arr = Array.isArray(j) ? j : (j.scenes || []);
+  return arr.map((x) => ({ s: r2(+(x.start ?? x.s)), e: r2(+(x.end ?? x.e)), name: String(x.name ?? x.title ?? '').trim() }))
+    .filter((x) => isFinite(x.s) && isFinite(x.e) && x.e > x.s && x.name).sort((a, b) => a.s - b.s);
+}
+
+// On-screen texts that are part of the design (titles, prices, calls to action): [{"start":0.2,"end":2.8,"text":"..."}]
+export function parseTextsFile(file) {
+  const j = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
+  const arr = Array.isArray(j) ? j : (j.texts || j.lines || []);
+  return arr.map((x, i) => ({ id: String(x.id ?? 'x' + (i + 1)), s: r2(+(x.start ?? x.s)), e: r2(+(x.end ?? x.e)), x: String(x.text ?? x.x ?? '').trim() }))
+    .filter((x) => isFinite(x.s) && isFinite(x.e) && x.e > x.s && x.x).sort((a, b) => a.s - b.s);
+}
+
 export function toClaudeJson(caps) {
   return { lines: caps.map((c) => ({ start: c.s, end: c.e, text: c.x, ...(c.words ? { words: c.words.map((w) => ({ start: w.s, end: w.e, text: w.w })) } : {}) })) };
 }

@@ -32,12 +32,28 @@ Run `ROOM settings` and follow what it prints: brand colors, logo file, caption 
    ```
 
    Seconds from the start of the video. 2 to 5 words per line. Word timings are optional (the "מילה מודגשת" style uses them). SRT and VTT files also work. Spell names exactly as the dictionary says.
+3. **A scenes file** whenever the video has more than one part (most edits with B-roll, graphics, titles or several shots). The room shows the scenes on the timeline by name, and the user can aim a fix at a whole scene:
+
+   ```json
+   [{"start": 0, "end": 2.8, "name": "פתיחה"}, {"start": 2.8, "end": 10.4, "name": "הקטע מהפודקאסט"}, {"start": 10.4, "end": 15.8, "name": "סיום"}]
+   ```
+
+   Short Hebrew names the user would use themselves ("פתיחה", "הדגמת המוצר", "המחיר", "סיום עם לוגו"), not technical ones.
+4. **An on-screen texts file** whenever the design has text in the picture (titles, prices, names, calls to action), so the user can correct the exact words:
+
+   ```json
+   [{"id": "title", "start": 0.2, "end": 2.8, "text": "תחרות זה לא מילה גסה"}, {"id": "cta", "start": 13.0, "end": 15.8, "text": "הפרק המלא בפודקאסט"}]
+   ```
+
+   Keep each id stable between versions for the same element.
 
 ## 3. Open it in the room
 
 ```
-ROOM open "<video>" --captions "<captions.json>" --title "<short Hebrew title>"
+ROOM open "<video>" --captions "<captions.json>" --scenes "<scenes.json>" --texts "<texts.json>" --title "<short Hebrew title>"
 ```
+
+Leave out any file the video doesn't have.
 
 It opens the browser and prints the project id. Tell the user in one or two sentences, for example: "הסרטון פתוח בחדר עריכה. תסמן מה לתקן ותלחץ 'שלח לקלוד', או 'הסרטון מוכן' אם הוא טוב."
 
@@ -55,13 +71,16 @@ Run it in the foreground with a 600000 ms timeout. Exit code 3 means they haven'
 
 1. Look at each frame image with the Read tool, so you see exactly what they marked. An orange circle marks the spot.
 2. Apply every fix in your own source project, then re-render. Never edit files inside the room's data folder.
+   - A fix on a scene applies to that whole scene.
+   - An on-screen text fix gives the exact new wording: use it letter for letter.
+   - A fix may carry a type (shorten, replace an image, change text, move, sound, transition, colors) and files the user attached (their logo, a photo, a clip). Use their files; don't swap in something else.
 3. Keep the caption texts the user corrected by hand (they're listed). The working captions file it prints already contains their corrections; start from it.
 4. Voiceover takes are mixed by the room on export. Don't bake them in. If your change moves timing before a take, say so in that fix's reply.
 5. Write a replies file: one short Hebrew sentence per fix id that says concretely what you did ("הוספתי זום-אין עדין על הפנים מ-0:02.6"). If you couldn't do something, say why and ask.
 6. Send the new version and wait again:
 
    ```
-   ROOM version <project> "<new video>" --captions "<captions.json>" --replies "<replies.json>"
+   ROOM version <project> "<new video>" --captions "<captions.json>" --scenes "<scenes.json>" --texts "<texts.json>" --replies "<replies.json>"
    ROOM wait <project>
    ```
 

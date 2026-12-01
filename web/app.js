@@ -32,6 +32,8 @@ const I = {
   trash: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   mic: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   stop: '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  clip: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/></svg>',
+  text: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 6h14M12 6v13M9 19h6"/></svg>',
   search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   dl: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   share: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg>',
@@ -237,13 +239,13 @@ async function renderRoom(id) {
         <div class="spd"><button id="spd" class="ltr" aria-label="מהירות">1×</button></div>
       </div>
       <div class="tl gut"><div class="track" id="track" aria-label="ציר הזמן">
-        <div class="marks" id="marks"></div><div class="strip" id="strip"></div><div class="vos" id="vos"></div><div class="head" id="head"></div>
+        <div class="marks" id="marks"></div><div class="strip" id="strip"></div><div class="vos" id="vos"></div><div class="scenes" id="scenes"></div><div class="head" id="head"></div>
       </div></div>
     </section>
     <section class="sidecol">
       <div class="tabs gut"><div class="seg" role="tablist" id="tabs">
         <button role="tab" data-tab="claude" aria-selected="true">לקלוד <span class="badge" id="badge" hidden></span></button>
-        <button role="tab" data-tab="caps" aria-selected="false">כתוביות</button>
+        <button role="tab" data-tab="caps" aria-selected="false">טקסט</button>
         <button role="tab" data-tab="vo" aria-selected="false">קריינות</button>
       </div></div>
       <div class="panel gut" id="panel"></div>
@@ -285,6 +287,10 @@ function loadVideo(keepTime) {
   const v = curVer();
   const t = keepTime ? R.v.currentTime : 0;
   $('#vw').style.setProperty('--ar', `${v.width}/${v.height}`);
+  $('#vw').style.setProperty('--arn', (v.width / v.height).toFixed(4));
+  // a wide video doesn't need a tall stage on a phone
+  if (v.width > v.height) $('.stage').style.setProperty('--stage-h', `min(42dvh, calc(100vw * ${(v.height / v.width).toFixed(4)} + 8px))`);
+  else $('.stage').style.removeProperty('--stage-h');
   R.pendingSeek = t;
   R.v.src = `/media/p/${R.p.id}/${encodeURIComponent(v.file)}`;
   R.v.playbackRate = R.rate;
@@ -361,13 +367,22 @@ function drawFrame() {
   if (R.marking?.point) pts.push(R.marking.point);
   else if (!playing) for (const f of R.p.fixes) if (f.point && f.status !== 'done' && f.t != null && Math.abs(f.t - t) < 0.4) pts.push(f.point);
   $('#rings').innerHTML = pts.map((p) => `<div class="ring" style="left:${p.x * 100}%;top:${p.y * 100}%;transform:translate(-50%,-50%)"></div>`).join('');
-  if (R.tab === 'caps') $$('#panel .cl').forEach((el) => el.classList.toggle('on', +el.dataset.i === idx));
+  if (R.tab === 'caps') $$('#panel .cl[data-i]').forEach((el) => el.classList.toggle('on', +el.dataset.i === idx));
+  const sc = sceneAt(t);
+  $$('#scenes button').forEach((b) => b.classList.toggle('on', sc && +b.dataset.si === sc.i));
 }
+function scenes() { return (curVer()?.scenes || []).map((s, i) => ({ ...s, i })); }
+function sceneAt(t) { return scenes().find((s) => t >= s.s && t < s.e) || null; }
 
 function setupTrack() {
   const track = $('#track'); let drag = false;
   const scrub = (e) => { const r = track.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * dur()); };
-  track.addEventListener('pointerdown', (e) => { if (R.rec) return; drag = true; pause(); track.setPointerCapture(e.pointerId); scrub(e); });
+  track.addEventListener('pointerdown', (e) => {
+    if (R.rec) return;
+    const sb = e.target.closest('#scenes button');
+    if (sb) { pause(); const s = scenes()[+sb.dataset.si]; if (s) seek(s.s + 0.02); return; }
+    drag = true; pause(); track.setPointerCapture(e.pointerId); scrub(e);
+  });
   track.addEventListener('pointermove', (e) => { if (drag) scrub(e); });
   track.addEventListener('pointerup', () => { drag = false; });
 }
@@ -378,12 +393,16 @@ function renderMarks() {
   for (const f of R.p.fixes) {
     if (f.t == null) continue;
     const done = f.status === 'done' ? ' done' : '';
-    if (f.kind === 'range') m.push(`<span class="mk rng${done}" style="left:${pct(f.t)};width:${((f.e - f.t) / d) * 100}%"></span>`);
+    if (f.kind === 'range' || f.kind === 'scene') m.push(`<span class="mk rng${done}" style="left:${pct(f.t)};width:${((f.e - f.t) / d) * 100}%"></span>`);
+    else if (f.kind === 'text') m.push(`<span class="mk cp${done}" style="left:${pct(f.t)}"></span>`);
     else m.push(`<span class="mk dot${done}" style="left:${pct(f.t)}"></span>`);
   }
   for (const c of R.p.caps) if (c.x !== c.orig) m.push(`<span class="mk cp" style="left:${pct(c.s)}"></span>`);
   $('#marks').innerHTML = m.join('');
   $('#vos').innerHTML = R.p.takes.map((k) => `<span style="left:${pct(k.s)};width:${((k.e - k.s) / d) * 100}%"></span>`).join('');
+  const sc = scenes();
+  $('#track').classList.toggle('has-scenes', sc.length > 0);
+  $('#scenes').innerHTML = sc.map((s) => `<button data-si="${s.i}" style="left:${pct(s.s)};width:calc(${((s.e - s.s) / d) * 100}% - 3px)" title="${esc(s.name)}" aria-label="סצנה: ${esc(s.name)}">${esc(s.name)}</button>`).join('');
 }
 
 /* voiceover takes play along with the video */
@@ -453,13 +472,19 @@ function renderPanel() {
 function whereLabel(f) {
   if (f.kind === 'at') return `ברגע <span class="t ltr">${fmt(f.t)}</span>`;
   if (f.kind === 'range') return `קטע <span class="t ltr">${fmt(f.t)}–${fmt(f.e)}</span>`;
+  if (f.kind === 'scene') return `סצנה: <span class="t">${esc(f.scene)}</span>`;
+  if (f.kind === 'text') return `טקסט על המסך · <span class="t ltr">${fmt(f.t)}</span>`;
   if (f.kind === 'free') return 'כתיבה חופשית';
   return 'כל הסרטון';
 }
 function fixThumb(f) {
   if (f.snap) return `<img class="thumb" src="/media/p/${R.p.id}/${esc(f.snap)}" alt="">`;
-  return `<span class="thumb">${f.kind === 'free' ? I.pen : I.whole}</span>`;
+  return `<span class="thumb">${f.kind === 'free' ? I.pen : f.kind === 'text' ? I.text : I.whole}</span>`;
 }
+const TYPES = [['shorten', 'לקצר', 'לקצר את '], ['lengthen', 'להאריך', 'להאריך את '], ['image', 'להחליף תמונה', 'להחליף את התמונה ב'],
+  ['text', 'לשנות טקסט', 'לשנות את הטקסט ל: '], ['move', 'להזיז', 'להזיז את '], ['sound', 'סאונד', 'בסאונד: '],
+  ['transition', 'מעבר', 'המעבר כאן: '], ['color', 'צבעים', 'בצבעים: ']];
+const typeName = (k) => (TYPES.find((x) => x[0] === k) || [])[1] || '';
 
 function suggestionsHTML() {
   const sg = S.settings.suggestions || [];
@@ -507,7 +532,9 @@ function panelClaude(panel) {
   if ($('#playAll')) $('#playAll').onclick = () => playAllFixes(lastDone);
 }
 function itemHTML(f, isDone, editable) {
-  return `<div class="item" role="button" tabindex="0" data-fid="${f.id}">${fixThumb(f)}<div><div class="when">${whereLabel(f)}</div><div class="what">${esc(f.text)}</div>${isDone && f.reply ? `<div class="reply">קלוד: ${esc(f.reply)}</div>` : ''}</div>
+  const what = f.kind === 'text' ? `<s class="muted">${esc(f.from)}</s> ← ${esc(f.to)}` : esc(f.text);
+  const files = (f.files || []).map((x) => `<span class="att">${I.clip}${esc(x.name)}</span>`).join('');
+  return `<div class="item" role="button" tabindex="0" data-fid="${f.id}">${fixThumb(f)}<div><div class="when">${whereLabel(f)}${f.type ? ` · ${typeName(f.type)}` : ''}</div><div class="what">${what}</div>${files ? `<div class="atts">${files}</div>` : ''}${isDone && f.reply ? `<div class="reply">קלוד: ${esc(f.reply)}</div>` : ''}</div>
     <div style="display:flex;gap:2px">${isDone ? `<button class="small" data-again="${f.id}" aria-label="עדיין לא טוב" title="עדיין לא">${I.pen}</button>` : ''}${editable ? `<button class="small" data-del="${f.id}" aria-label="מחק תיקון">${I.trash}</button>` : ''}</div></div>`;
 }
 function bindItems(panel) {
@@ -516,6 +543,7 @@ function bindItems(panel) {
       const id = el.dataset.fid;
       if (id === '__free') return freeSheet();
       const f = R.p.fixes.find((x) => x.id === id); if (!f) return;
+      if (f.kind === 'text' && f.status === 'open') { R.tab = 'caps'; $$('#tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', x.dataset.tab === 'caps')); renderPanel(); pause(); seek(f.t + 0.05); return; }
       if (f.status === 'done' && f.t != null) return playFix(f);
       if (f.t != null) { pause(); seek(f.t); }
     };
@@ -537,8 +565,12 @@ function fixSheet(again) {
   pause();
   const t0 = again?.t ?? R.v.currentTime;
   if (again?.t != null) seek(again.t);
-  let scope = again ? (again.kind === 'free' ? 'all' : again.kind) : 'at';
+  const scene = again?.kind === 'scene' ? scenes().find((s) => s.name === again.scene) : sceneAt(t0);
+  let scope = again ? (again.kind === 'free' || again.kind === 'text' ? 'all' : again.kind) : 'at';
+  if (scope === 'scene' && !scene) scope = 'range';
   let span = again?.e ? Math.max(1, Math.round(again.e - again.t)) : 2;
+  let type = again?.type || null;
+  const files = [];
   R.marking = { point: again?.point || null };
   $('#markhint').hidden = false; $('#vw').classList.add('marking');
   drawFrame();
@@ -548,37 +580,62 @@ function fixSheet(again) {
     <h2>${again ? 'מה עדיין לא טוב?' : 'תיקון לקלוד'}</h2>
     <div class="chips" id="scope">
       <button data-s="at">ברגע הזה · <span class="ltr">${fmt(t0)}</span></button>
+      ${scene ? `<button data-s="scene">בסצנה: ${esc(scene.name)}</button>` : ''}
       <button data-s="range">קטע מ-<span class="ltr">${fmt(t0)}</span></button>
       <button data-s="all">כל הסרטון</button>
     </div>
     <div class="chips" id="spans" hidden>${[2, 5, 10].map((s) => `<button data-span="${s}">${s} שניות</button>`).join('')}<button data-span="end">עד הסוף</button></div>
-    <textarea class="field" id="fixtext" placeholder="מה לשנות? למשל: לחתוך את ההיסוס בהתחלה"></textarea>
+    <div class="types" id="types" aria-label="מה לעשות">${TYPES.map(([k, n]) => `<button data-type="${k}">${n}</button>`).join('')}</div>
+    <textarea class="field" id="fixtext" placeholder="מה לשנות? אפשר לבחור למעלה, או לכתוב במילים שלך"></textarea>
+    <div class="attrow"><label class="ghost attbtn">${I.clip}צרף קובץ<input type="file" id="attin" accept="image/*,video/*,audio/*,.pdf" multiple hidden></label><div class="atts" id="attlist"></div></div>
     <div class="acts"><button class="primary" id="ok">הוסף תיקון</button><button class="secondary" id="cancel">ביטול</button></div>
   </div>`);
   const sync = () => {
     $$('[data-s]', box).forEach((b) => b.setAttribute('aria-pressed', b.dataset.s === scope));
     $('#spans', box).hidden = scope !== 'range';
     $$('[data-span]', box).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.span === String(span))));
+    $$('[data-type]', box).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === type)));
     $('#markhint').hidden = scope === 'all';
     if (scope === 'all') { R.marking.point = null; drawFrame(); }
+    $('#attlist', box).innerHTML = files.map((f, i) => `<span class="att">${I.clip}${esc(f.name)}<button data-rm="${i}" aria-label="הסר קובץ">×</button></span>`).join('');
+    $$('[data-rm]', box).forEach((b) => { b.onclick = () => { files.splice(+b.dataset.rm, 1); sync(); }; });
   };
   $$('[data-s]', box).forEach((b) => { b.onclick = () => { scope = b.dataset.s; sync(); }; });
   $$('[data-span]', box).forEach((b) => { b.onclick = () => { span = b.dataset.span === 'end' ? 'end' : +b.dataset.span; sync(); }; });
+  $$('[data-type]', box).forEach((b) => { b.onclick = () => {
+    const ta = $('#fixtext', box); const prev = TYPES.find((x) => x[0] === type);
+    type = type === b.dataset.type ? null : b.dataset.type;
+    const starter = (TYPES.find((x) => x[0] === type) || [])[2] || '';
+    if (!ta.value.trim() || (prev && ta.value === prev[2])) ta.value = starter;
+    sync(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  }; });
+  $('#attin', box).onchange = (e) => {
+    for (const f of e.target.files) { if (f.size > 200 * 1024 * 1024) toast('הקובץ ' + f.name + ' גדול מדי (עד 200MB)'); else files.push(f); }
+    e.target.value = ''; sync();
+  };
   const close = () => { scrim.remove(); box.remove(); R.marking = null; $('#markhint').hidden = true; $('#vw').classList.remove('marking'); drawFrame(); };
   scrim.onclick = close; $('#cancel', box).onclick = close;
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   $('#ok', box).onclick = async () => {
     const text = $('#fixtext', box).value.trim();
-    if (!text) { $('#fixtext', box).focus(); $('#fixtext', box).placeholder = 'כתוב במילה או שתיים מה לשנות'; return; }
+    const starterOnly = TYPES.some((x) => x[2].trim() === text);
+    if (!text || (starterOnly && !files.length)) { $('#fixtext', box).focus(); $('#fixtext', box).placeholder = 'כתוב במילה או שתיים מה לשנות'; return; }
     const f = { id: nextFixId(), kind: scope, text, status: 'open', createdAt: Date.now(), point: scope === 'all' ? null : R.marking.point };
-    if (scope !== 'all') f.t = Math.round(t0 * 100) / 100;
+    if (type) f.type = type;
+    if (scope === 'scene') { f.t = scene.s; f.e = scene.e; f.scene = scene.name; f.point = R.marking.point; }
+    else if (scope !== 'all') f.t = Math.round(t0 * 100) / 100;
     if (scope === 'range') f.e = span === 'end' ? Math.round(dur() * 100) / 100 : Math.min(dur(), Math.round((t0 + span) * 100) / 100);
     if (again) f.again = again.id;
     R.p.fixes.push(f);
     close();
     await save(['fixes']);
-    renderAll(); toast('התיקון נוסף. הוא יישלח לקלוד יחד עם השאר.');
-    if (f.t != null) snapFix(f).catch(() => {});
+    renderAll(); toast(files.length ? 'התיקון נוסף. מעלה את הקבצים…' : 'התיקון נוסף. הוא יישלח לקלוד יחד עם השאר.');
+    if (f.t != null) { if (scope === 'scene' && Math.abs(R.v.currentTime - t0) > 0.05) seek(t0); await snapFix({ ...f, t: scope === 'scene' ? t0 : f.t }).catch(() => {}); }
+    for (const file of files) {
+      try { await chain; const np = await api(`/p/${R.p.id}/attach?fix=${f.id}&name=${encodeURIComponent(file.name)}`, { method: 'POST', raw: file, type: file.type || 'application/octet-stream' }); R.p = np; }
+      catch (e) { toast(e.message); }
+    }
+    if (files.length) { renderAll(); toast('הקבצים צורפו לתיקון'); }
   };
   document.body.append(scrim, box);
   sync();
@@ -617,15 +674,40 @@ function freeSheet() {
 /* captions tab */
 function panelCaps(panel) {
   const caps = R.p.caps;
-  if (!caps.length) {
-    panel.innerHTML = `<div class="empty"><b>אין כתוביות בסרטון הזה</b><span>אם יש כתוביות שצרובות בתמונה, את התיקון שלהן מבקשים מקלוד בלשונית "לקלוד".</span></div>`;
+  const texts = curVer()?.texts || [];
+  if (!caps.length && !texts.length) {
+    panel.innerHTML = `<div class="empty"><b>אין טקסט לתיקון בסרטון הזה</b><span>אם יש טקסט שצרוב בתמונה, מבקשים מקלוד בלשונית "לקלוד": עוצרים עליו, לוחצים "+ תיקון" ובוחרים "לשנות טקסט".</span></div>`;
     return;
   }
   const st = S.settings.captions;
   const names = { clean: 'נקי', box: 'עם רקע', word: 'מילה מודגשת', center: 'גדול באמצע' };
-  panel.innerHTML = `<p class="hint">לוחצים על שורה ומתקנים. השינוי מופיע בסרטון מיד, בלי לחכות לקלוד. <a class="link" href="#/settings">עיצוב: ${names[st.preset] || 'נקי'}</a></p>
+  const textFix = (x) => R.p.fixes.find((f) => f.kind === 'text' && f.textId === x.id && f.version === R.p.current && f.status !== 'done');
+  let html = '';
+  if (caps.length) {
+    html += `<div class="sec-h"><span>כתוביות</span><span class="hint">מתקנים בעצמך, מיד</span></div>
+    <p class="hint">לוחצים על שורה ומתקנים. השינוי מופיע בסרטון מיד, בלי לחכות לקלוד. <a class="link" href="#/settings">עיצוב: ${names[st.preset] || 'נקי'}</a></p>
     ${caps.map((c, i) => `<div class="cl" data-i="${i}"><span class="t ltr">${fmt(c.s)}</span><input id="cap${i}" data-i="${i}" value="${esc(c.x)}" aria-label="כתובית בשנייה ${fmt(c.s)}" ${locked() ? 'disabled' : ''}><span>${c.x !== c.orig ? '<span class="fixed">תוקן</span>' : ''}</span></div>${R.glSug && R.glSug.i === i ? `<div class="gl">להוסיף <b>${esc(R.glSug.right)}</b> למילון, במקום <b>${esc(R.glSug.wrong)}</b>? <button id="glok">הוסף</button><button class="link" id="glno">לא</button></div>` : ''}`).join('')}`;
-  $$('.cl input', panel).forEach((inp) => {
+  }
+  if (texts.length) {
+    html += `<div class="sec-h"><span>טקסט על המסך</span><span class="hint">קלוד מתקן</span></div>
+    <p class="hint">כותרות, מחירים וכיתובים שהם חלק מהעיצוב. מתקנים את המילים כאן, וקלוד מחליף אותן בדיוק בגרסה הבאה.</p>
+    ${texts.map((x) => { const f = textFix(x); return `<div class="cl tx" data-tid="${esc(x.id)}" data-s="${x.s}" data-e="${x.e}"><span class="t ltr">${fmt(x.s)}</span><input id="tx-${esc(x.id)}" data-tid="${esc(x.id)}" value="${esc(f ? f.to : x.x)}" aria-label="טקסט על המסך בשנייה ${fmt(x.s)}" ${locked() || f?.status === 'sent' ? 'disabled' : ''}><span>${f ? `<span class="fixed sendtag">${f.status === 'sent' ? 'נשלח' : 'יישלח לקלוד'}</span>` : ''}</span></div>`; }).join('')}`;
+  }
+  panel.innerHTML = html;
+  $$('.cl.tx input', panel).forEach((inp) => {
+    const x = texts.find((t) => t.id === inp.dataset.tid);
+    inp.onfocus = () => { R.typing = true; pause(); seek(x.s + Math.min(0.3, (x.e - x.s) / 2)); };
+    inp.onblur = () => { R.typing = false; };
+    inp.onchange = async () => {
+      const to = inp.value.trim(); let f = textFix(x);
+      if (!to || to === x.x) { if (f) R.p.fixes = R.p.fixes.filter((y) => y !== f); }
+      else if (f) { f.to = to; f.text = `לשנות "${x.x}" ל-"${to}"`; }
+      else R.p.fixes.push({ id: nextFixId(), kind: 'text', textId: x.id, version: R.p.current, t: x.s, e: x.e, from: x.x, to, text: `לשנות "${x.x}" ל-"${to}"`, status: 'open', createdAt: Date.now() });
+      await save(['fixes']); renderMarks(); renderPanel(); renderBottom();
+      if (to && to !== x.x) toast('יישלח לקלוד יחד עם שאר התיקונים');
+    };
+  });
+  $$('.cl[data-i] input', panel).forEach((inp) => {
     inp.onfocus = () => { R.typing = true; const c = R.p.caps[+inp.dataset.i]; pause(); seek(c.s + 0.05); };
     inp.onblur = () => { R.typing = false; };
     inp.oninput = () => { const c = R.p.caps[+inp.dataset.i]; c.x = inp.value; lastCapKey = ''; drawFrame(); saveSoon(['caps']); };

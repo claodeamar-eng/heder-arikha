@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { PROJECTS_DIR, SETTINGS_FILE, ensureDirs, writeJsonAtomic, readJson } from './paths.mjs';
-import { parseCaptionsFile, applyGlossary, toClaudeJson } from './captions.mjs';
+import { parseCaptionsFile, applyGlossary, toClaudeJson, parseScenesFile, parseTextsFile } from './captions.mjs';
 import { probe, thumbnail, filmstrip } from './media.mjs';
 
 export const DEFAULT_SETTINGS = {
@@ -74,7 +74,7 @@ function newId() {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-async function importVersion(p, n, video, captionsFile) {
+async function importVersion(p, n, video, captionsFile, extra = {}) {
   const dir = projDir(p.id);
   const ext = (path.extname(video) || '.mp4').toLowerCase();
   const file = `v${n}${ext}`;
@@ -88,10 +88,12 @@ async function importVersion(p, n, video, captionsFile) {
   if (captionsFile) caps = parseCaptionsFile(captionsFile);
   caps = applyGlossary(caps, getSettings().glossary);
   if (captionsFile) fs.writeFileSync(path.join(dir, `v${n}.captions.json`), JSON.stringify(toClaudeJson(caps), null, 2));
-  return { version: { n, file, thumb, strip: fs.existsSync(path.join(dir, strip)) ? strip : null, ...meta, source: path.resolve(video), captions: captionsFile ? `v${n}.captions.json` : null, createdAt: Date.now() }, caps };
+  const scenes = extra.scenes ? parseScenesFile(extra.scenes) : [];
+  const texts = extra.texts ? parseTextsFile(extra.texts) : [];
+  return { version: { n, file, thumb, strip: fs.existsSync(path.join(dir, strip)) ? strip : null, ...meta, source: path.resolve(video), captions: captionsFile ? `v${n}.captions.json` : null, scenes, texts, createdAt: Date.now() }, caps };
 }
 
-export async function createProject({ video, captions, title }) {
+export async function createProject({ video, captions, title, scenes, texts }) {
   ensureDirs();
   const id = newId();
   fs.mkdirSync(path.join(projDir(id), 'snaps'), { recursive: true });
@@ -101,7 +103,7 @@ export async function createProject({ video, captions, title }) {
     status: 'waiting', round: 0, handledRound: 0, current: 1, versions: [], fixes: [], free: '', caps: [], takes: [],
     ready: null, sources: [],
   };
-  const { version, caps } = await importVersion(p, 1, video, captions);
+  const { version, caps } = await importVersion(p, 1, video, captions, { scenes, texts });
   p.versions.push(version);
   p.sources.push(version.source);
   p.caps = caps.map((c) => ({ ...c, orig: c.x }));
@@ -110,12 +112,12 @@ export async function createProject({ video, captions, title }) {
 }
 
 // Claude delivers a new version. Corrections the user made by hand are carried over when Claude's text still has the old wording.
-export async function addVersion(id, { video, captions, replies }) {
+export async function addVersion(id, { video, captions, replies, scenes, texts }) {
   const p = getProject(id);
   if (!p) throw new Error('אין פרויקט כזה: ' + id);
   const n = p.versions.length + 1;
   const corrections = p.caps.filter((c) => c.x !== c.orig).map((c) => [c.orig, c.x]);
-  const { version, caps } = await importVersion(p, n, video, captions);
+  const { version, caps } = await importVersion(p, n, video, captions, { scenes, texts });
   p.versions.push(version);
   p.sources.push(version.source);
   p.current = n;

@@ -61,9 +61,15 @@ function feedbackText(p) {
   if (v.source) L.push(`Original file you rendered: ${v.source}`);
   L.push('');
   L.push('## Fixes for you (apply every one, then reply to each by id)');
+  const TYPES = { shorten: 'shorten', lengthen: 'lengthen', image: 'replace an image', text: 'change text', move: 'move something', sound: 'sound/music', transition: 'transition', color: 'colors' };
   for (const f of round) {
-    let where = f.kind === 'at' ? `at ${fmt(f.t)}` : f.kind === 'range' ? `range ${fmt(f.t)}–${fmt(f.e)}` : f.kind === 'free' ? 'free writing (whole video)' : 'whole video';
-    let line = `- [${f.id}] ${where}: "${f.text}"`;
+    let where = f.kind === 'at' ? `at ${fmt(f.t)}` : f.kind === 'range' ? `range ${fmt(f.t)}–${fmt(f.e)}`
+      : f.kind === 'scene' ? `scene "${f.scene}" (${fmt(f.t)}–${fmt(f.e)})`
+      : f.kind === 'text' ? `on-screen text ${fmt(f.t)}–${fmt(f.e)}` : f.kind === 'free' ? 'free writing (whole video)' : 'whole video';
+    let line = f.kind === 'text'
+      ? `- [${f.id}] ${where}: change the text "${f.from}" to exactly "${f.to}"`
+      : `- [${f.id}] ${where}${f.type ? ` (${TYPES[f.type] || f.type})` : ''}: "${f.text}"`;
+    if (f.files?.length) line += `\n  files the user attached (use them): ${f.files.map((x) => path.join(dir, x.file)).join(' | ')}`;
     if (f.point) line += ` · marked spot x=${Math.round(f.point.x * 100)}% y=${Math.round(f.point.y * 100)}% of the frame`;
     if (f.snap) line += `\n  frame image (look at it): ${path.join(dir, f.snap)}`;
     if (f.again) line += `\n  (the user says your previous fix for ${f.again} is still not right)`;
@@ -83,7 +89,7 @@ function feedbackText(p) {
   }
   L.push('', '## When the new version is rendered (clean video, captions NOT burned in)');
   L.push(`1. Write replies JSON, one short Hebrew sentence per fix id, e.g. {${round.map((f) => `"${f.id}":"..."`).join(',')}}`);
-  L.push(`2. node "${ROOM}" version ${p.id} "<new video>" --captions "<captions.json>" --replies "<replies.json>"`);
+  L.push(`2. node "${ROOM}" version ${p.id} "<new video>" --captions "<captions.json>" --scenes "<scenes.json>" --texts "<texts.json>" --replies "<replies.json>"   (leave out --scenes/--texts if the video has none)`);
   L.push(`3. node "${ROOM}" wait ${p.id}`);
   return L.join('\n');
 }
@@ -94,13 +100,15 @@ const commands = {
   async open() {
     const video = pos[0];
     if (!video || !fs.existsSync(video)) die('צריך נתיב לסרטון קיים: room.mjs open <video> [--captions file] [--title "..."]');
-    if (flags.captions && !fs.existsSync(flags.captions)) die('קובץ הכתוביות לא נמצא: ' + flags.captions);
+    for (const k of ['captions', 'scenes', 'texts', 'replies']) if (flags[k] && !fs.existsSync(flags[k])) die(`הקובץ לא נמצא (--${k}): ${flags[k]}`);
     const port = await ensureServer();
+    const extra = { captions: flags.captions, scenes: flags.scenes, texts: flags.texts };
     let p;
-    if (flags.project) p = await addVersion(flags.project, { video, captions: flags.captions, replies: flags.replies ? readJson(flags.replies, {}) : null });
-    else p = await createProject({ video, captions: flags.captions, title: flags.title });
+    if (flags.project) p = await addVersion(flags.project, { video, ...extra, replies: flags.replies ? readJson(flags.replies, {}) : null });
+    else p = await createProject({ video, ...extra, title: flags.title });
     if (!flags['no-browser']) openUrl(roomUrl(port, 'p/' + p.id));
-    console.log(`Opened in the room: ${roomUrl(port, 'p/' + p.id)}\nproject: ${p.id} · version ${p.current} · captions: ${p.caps.length} lines`);
+    const v = p.versions.at(-1);
+    console.log(`Opened in the room: ${roomUrl(port, 'p/' + p.id)}\nproject: ${p.id} · version ${p.current} · captions: ${p.caps.length} lines · scenes: ${v.scenes?.length || 0} · on-screen texts: ${v.texts?.length || 0}`);
     console.log(`Next: node "${ROOM}" wait ${p.id}`);
   },
 
