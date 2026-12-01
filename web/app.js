@@ -410,7 +410,8 @@ function drawFrame() {
   $('#head').style.left = Math.min(100, (t / d) * 100) + '%';
   const playing = !R.v.paused;
   $('#pp').innerHTML = playing ? I.pause : I.play; $('#pp').setAttribute('aria-label', playing ? 'עצור' : 'נגן');
-  $('#bigicon').innerHTML = playing || R.marking ? '' : I.big; $('#bigicon').style.visibility = playing || R.marking ? 'hidden' : 'visible';
+  const quiet = playing || R.marking || R.sel; // nothing on top of a text you're moving
+  $('#bigicon').innerHTML = quiet ? '' : I.big; $('#bigicon').style.visibility = quiet ? 'hidden' : 'visible';
   // rings: the spot being marked now, or saved spots near this moment
   const pts = [];
   if (R.marking?.point) pts.push(R.marking.point);
