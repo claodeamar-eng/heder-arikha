@@ -12,11 +12,14 @@
 
 ## מה יש בחדר
 
-- **תיקונים לקלוד:** עוצרים על רגע, על קטע או על כל הסרטון, וכותבים מה לשנות. אפשר ללחוץ על המקום בתמונה כדי להראות לקלוד בדיוק איפה. יש גם כתיבה חופשית.
+- **תיקונים לקלוד:** עוצרים על רגע, על קטע, על סצנה או על כל הסרטון, וכותבים מה לשנות. אפשר ללחוץ על המקום בתמונה, לצרף קובץ, ולכתוב חופשי.
 - **כתוביות:** מתקנים מילה שגויה בעצמך, והשינוי מופיע בסרטון מיד. בלי סבב לקלוד ובלי לחכות.
+- **באצבעות על הסרטון:** גוררים כתוביות למקום אחר וצובטים כדי להגדיל. גוררים כותרת או לוגו שקלוד שם, וצובטים את התמונה כדי לבקש זום.
 - **קריינות:** מקליטים את הקול שלך על הסרטון, ובוחרים מה קורה לקול המקורי: נשאר, מונמך או מושתק.
+- **סרטון חדש מהגלריה:** מעלים סרטון משלך, כותבים מה לעשות איתו, וקלוד עורך.
 - **שלח לקלוד:** כל התיקונים יוצאים יחד. קלוד מתקן, והגרסה החדשה נכנסת לחדר עם הסבר ליד כל תיקון.
 - **הסרטון מוכן:** החדר מחבר את הסרטון, הכתוביות והקריינות לקובץ אחד, ושומר אותו בתיקייה "מוכנים".
+- **מסך מלא**, לצפייה ולעריכה.
 - **הגדרות, פעם אחת:** לוגו, צבעי מותג, פונטים, סגנון כתוביות, סגנון עריכה, כללים קבועים ומילון. קלוד עובד לפיהם בכל סרטון.
 
 הכול רץ על המחשב שלך. הסרטונים לא עולים לשום מקום, ואין הרשמה.
@@ -31,7 +34,7 @@ Node 18 ומעלה ו-ffmpeg. אם חסר משהו, קלוד מתקין אותו
 
 1. `claude plugin marketplace add OWNER/heder-arikha`
 2. `claude plugin install heder-arikha@heder-arikha --scope user`
-3. Check `node -v` (18 or newer) and `ffmpeg -version`. If ffmpeg is missing, ask the user once, then install it (Windows: `winget install Gyan.FFmpeg`, Mac: `brew install ffmpeg`).
+3. Check `node -v` (18 or newer) and `ffmpeg -version`. The room needs both. If one is missing, tell the user in one sentence what you're adding and install it: Node (Windows: `winget install OpenJS.NodeJS.LTS`, Mac: `brew install node`), ffmpeg (Windows: `winget install Gyan.FFmpeg`, Mac: `brew install ffmpeg`). On Windows, open a new terminal afterwards so the new tools are found.
 4. Tell the user, in Hebrew, to open a new Claude Code session (or run `/reload-plugins`), and that from now on every video you edit opens in חדר עריכה.
 
 Updates: `claude plugin marketplace update heder-arikha` then `claude plugin update heder-arikha@heder-arikha`.
