@@ -1,0 +1,7 @@
+{
+  "name": "heder-arikha",
+  "version": "0.1.0",
+  "description": "חדר עריכה: כל סרטון שקלוד קוד עורך נפתח בחדר פשוט בעברית. מסמנים תיקונים לקלוד, מתקנים כתוביות ומקליטים קריינות בעצמך, ומורידים סרטון אחד שלם.",
+  "author": { "name": "Avner Amar" },
+  "keywords": ["video", "review", "hebrew", "captions", "voiceover"]
+}
