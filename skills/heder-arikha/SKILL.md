@@ -109,6 +109,7 @@ The user approves it in the room with one tap. Approved rules show up in `ROOM s
 | "פתח את חדר עריכה" | `ROOM url` |
 | "הגדרות", change logo, colors, fonts or caption style | `ROOM url --settings` and tell them it's all there |
 | "מה יש בחדר?" | `ROOM status` |
+| "תעדכן את חדר עריכה" | `claude plugin marketplace update heder-arikha`, then `claude plugin update heder-arikha@heder-arikha`, then `ROOM stop`. Tell them to open a new conversation to use the new version. |
 
 ## Requirements
 
