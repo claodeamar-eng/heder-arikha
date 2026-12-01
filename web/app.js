@@ -90,14 +90,23 @@ function lum(hex) {
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 const textOn = (bg) => (lum(bg) > 0.4 ? '#0F0D1A' : '#FFFFFF');
-function styleCap(el, settings) {
+// The text wraps inside a band around x that stays in the frame (the same rule as the export, captions.mjs capHalf).
+const capHalf = (x) => Math.max(0.1, Math.min(0.42, x - 0.03, 0.97 - x));
+// at = where the user dragged the captions on this video: { x, y } = their center, s = size. Without it: the place from the settings.
+function styleCap(el, settings, at) {
   const st = settings.captions || {};
   const preset = st.preset || 'clean';
   el.className = 'cap ' + preset;
-  const size = ({ s: 3.6, m: 4.4, l: 5.4 })[st.size || 'm'] * (preset === 'center' ? 1.35 : 1);
+  const size = ({ s: 3.6, m: 4.4, l: 5.4 })[st.size || 'm'] * (preset === 'center' ? 1.35 : 1) * (at ? +at.s || 1 : 1);
   el.style.fontSize = size + 'cqh';
   el.style.fontFamily = 'CapFont, Assistant, sans-serif';
   el.style.fontWeight = 'normal';
+  if (at) {
+    const half = capHalf(at.x);
+    Object.assign(el.style, { left: (at.x - half) * 100 + '%', right: 'auto', width: half * 200 + '%', top: at.y * 100 + '%', bottom: '', transform: 'translateY(-50%)' });
+    return;
+  }
+  Object.assign(el.style, { left: '', right: '', width: '' });
   const pos = preset === 'center' ? 'middle' : (st.position || 'bottom');
   el.style.top = pos === 'top' ? '14cqh' : pos === 'middle' ? '50%' : '';
   el.style.bottom = pos === 'bottom' ? '22cqh' : '';
@@ -236,7 +245,7 @@ const isFresh = () => R.p.origin === 'upload' && R.p.current === 1;
 async function renderRoom(id, query) {
   let p;
   try { p = await api('/p/' + id); } catch (e) { $('#root').innerHTML = `<div class="empty gut"><b>הסרטון לא נמצא</b><a class="link" href="#/">לכל הסרטונים</a></div>`; return; }
-  Object.assign(R, { p, tab: 'claude', rate: 1, viewVer: null, marking: null, rec: null, audio: {}, typing: false, glSug: null, playUntil: null, queue: null });
+  Object.assign(R, { p, tab: 'claude', rate: 1, viewVer: null, marking: null, rec: null, audio: {}, typing: false, glSug: null, playUntil: null, queue: null, sel: null, drag: null, zoomDraft: null, guides: null });
   const root = $('#root');
   root.innerHTML = `
   <div class="room">
@@ -249,9 +258,15 @@ async function renderRoom(id, query) {
     <section class="stagecol">
       <div class="stage"><div class="vw" id="vw">
         <video id="v" playsinline preload="auto"></video>
+        <div id="els"></div>
         <div id="rings"></div>
         <div class="cap" id="cap"></div>
         <button class="bigplay" id="tapv" aria-label="נגן או עצור"><span id="bigicon"></span></button>
+        <div class="selbox" id="sel" hidden><i class="selh" title="גרור כדי להגדיל או להקטין"></i></div>
+        <i class="guide gv" id="gv" hidden></i><i class="guide gh" id="gh" hidden></i>
+        <div class="selbar" id="selbar" hidden></div>
+        <div class="ztag" id="ztag" hidden></div>
+        <div class="markhint coach" id="coach" hidden></div>
         <div class="markhint" id="markhint" hidden>לחץ על המקום בתמונה כדי להראות לקלוד (לא חובה)</div>
         <div class="count" id="count" hidden></div>
         <div class="recb" id="recbadge" hidden><i></i>מקליט</div>
@@ -280,17 +295,20 @@ async function renderRoom(id, query) {
     </section>
   </div>`;
   R.v = $('#v');
-  styleCap($('#cap'), S.settings);
+  lastPosKey = ''; lastCapKey = '';
+  styleCap($('#cap'), S.settings, R.p.capPos);
   $('#back').onclick = () => { location.hash = '#/'; };
   $('#toSettings').onclick = () => { location.hash = '#/settings'; };
   $('#ver').onclick = versionMenu;
-  $('#tapv').onclick = (e) => onVideoClick(e);
+  // Taps, drags and pinches on the picture are handled in setupGestures; this click is only the keyboard (Enter / Space on the button).
+  $('#tapv').onclick = (e) => { if (e.detail === 0 && !R.marking) togglePlay(); };
   $('#pp').onclick = () => togglePlay();
   $('#fb').onclick = () => { pause(); seek(R.v.currentTime - 1 / 25); };
   $('#ff').onclick = () => { pause(); seek(R.v.currentTime + 1 / 25); };
   $('#spd').onclick = () => { R.rate = R.rate === 1 ? 0.5 : 1; R.v.playbackRate = R.rate; $('#spd').textContent = R.rate === 1 ? '1×' : '½×'; };
   $$('#tabs [data-tab]').forEach((b) => { b.onclick = () => { if (R.rec) return; R.tab = b.dataset.tab; $$('#tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', x === b)); renderPanel(); $('#panel').scrollTop = 0; }; });
   setupTrack();
+  const offGestures = setupGestures();
   R.v.addEventListener('ended', () => { if (R.rec) stopRec(); drawFrame(); });
   R.v.addEventListener('play', drawFrame); R.v.addEventListener('pause', drawFrame);
   R.v.addEventListener('seeked', drawFrame);
@@ -308,7 +326,8 @@ async function renderRoom(id, query) {
   document.addEventListener('keydown', keys);
   const poll = setInterval(pollProject, 2000);
   if (query?.get('brief')) { history.replaceState(null, '', '#/p/' + id); if (!locked()) setTimeout(() => briefSheet(), 300); }
-  cleanup = () => { cancelAnimationFrame(raf); clearInterval(poll); document.removeEventListener('keydown', keys); stopAllTakes(); if (R.rec) cancelRec(); R.v?.pause(); };
+  showCoach();
+  cleanup = () => { cancelAnimationFrame(raf); clearInterval(poll); document.removeEventListener('keydown', keys); offGestures(); stopAllTakes(); if (R.rec) cancelRec(); R.v?.pause(); };
 }
 
 function loadVideo(keepTime) {
@@ -374,7 +393,7 @@ function onVideoClick(e) {
   togglePlay();
 }
 
-let lastCapKey = '';
+let lastCapKey = '', lastPosKey = '';
 function drawFrame() {
   if (!R.v) return;
   const t = R.v.currentTime || 0, d = dur();
@@ -382,6 +401,8 @@ function drawFrame() {
   const c = R.p.caps[idx];
   const preset = S.settings.captions?.preset;
   const key = idx + '|' + (c ? c.x : '') + (preset === 'word' && c ? '|' + Math.floor(t * 20) : '');
+  const pk = JSON.stringify([R.p.capPos, S.settings.captions]);
+  if (pk !== lastPosKey) { lastPosKey = pk; styleCap($('#cap'), S.settings, R.p.capPos); }
   if (key !== lastCapKey) { lastCapKey = key; $('#cap').innerHTML = capInner(c, t, S.settings); }
   $('#tc').innerHTML = `<b>${fmt(t)}</b> / ${fmt(d)}`;
   const addT = $('#addT'); if (addT) addT.textContent = fmt(t);
@@ -398,6 +419,7 @@ function drawFrame() {
   if (R.tab === 'caps') $$('#panel .cl[data-i]').forEach((el) => el.classList.toggle('on', +el.dataset.i === idx));
   const sc = sceneAt(t);
   $$('#scenes button').forEach((b) => b.classList.toggle('on', sc && +b.dataset.si === sc.i));
+  drawOverlay(t);
 }
 function scenes() { return (curVer()?.scenes || []).map((s, i) => ({ ...s, i })); }
 function sceneAt(t) { return scenes().find((s) => t >= s.s && t < s.e) || null; }
@@ -421,7 +443,7 @@ function renderMarks() {
   for (const f of R.p.fixes) {
     if (f.t == null) continue;
     const done = f.status === 'done' ? ' done' : '';
-    if (f.kind === 'range' || f.kind === 'scene') m.push(`<span class="mk rng${done}" style="left:${pct(f.t)};width:${((f.e - f.t) / d) * 100}%"></span>`);
+    if (f.kind === 'range' || f.kind === 'scene' || f.kind === 'move') m.push(`<span class="mk rng${done}" style="left:${pct(f.t)};width:${((f.e - f.t) / d) * 100}%"></span>`);
     else if (f.kind === 'text') m.push(`<span class="mk cp${done}" style="left:${pct(f.t)}"></span>`);
     else m.push(`<span class="mk dot${done}" style="left:${pct(f.t)}"></span>`);
   }
@@ -431,6 +453,298 @@ function renderMarks() {
   const sc = scenes();
   $('#track').classList.toggle('has-scenes', sc.length > 0);
   $('#scenes').innerHTML = sc.map((s) => `<button data-si="${s.i}" style="left:${pct(s.s)};width:calc(${((s.e - s.s) / d) * 100}% - 3px)" title="${esc(s.name)}" aria-label="סצנה: ${esc(s.name)}">${esc(s.name)}</button>`).join('');
+}
+
+/* ---------- on the picture: drag and pinch, like a phone editor ----------
+   Captions: the room draws them, so they move and resize right away and the final video has them there.
+   Claude's elements (texts.json with a box): dragging one shows it in the new spot and adds a fix for Claude.
+   The video itself: pinching it asks Claude for a zoom (the fix sheet opens to say where in the video). */
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const r4 = (v) => Math.round(v * 10000) / 10000;
+const coarse = () => matchMedia('(pointer: coarse)').matches;
+const frameRect = () => $('#vw').getBoundingClientRect();
+const toFrame = (e, r = frameRect()) => ({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+const boxCss = (b) => `left:${b[0] * 100}%;top:${b[1] * 100}%;width:${b[2] * 100}%;height:${b[3] * 100}%`;
+const inBox = (p, b, pad = 0.025) => p.x >= b[0] - pad && p.x <= b[0] + b[2] + pad && p.y >= b[1] - pad && p.y <= b[1] + b[3] + pad;
+const onCurrent = () => !R.viewVer || R.viewVer === R.p.current;
+
+// where the captions are on screen right now, as [left, top, width, height] of the frame
+function capBox() {
+  const el = $('#cap'); if (!el || !el.textContent.trim()) return null;
+  const rg = document.createRange(); rg.selectNodeContents(el);
+  const b = rg.getBoundingClientRect(); if (!b.width) return null;
+  const r = frameRect();
+  return [(b.left - r.left) / r.width, (b.top - r.top) / r.height, b.width / r.width, b.height / r.height];
+}
+function capState() {
+  if (R.p.capPos) return { ...R.p.capPos };
+  const b = capBox(); return { x: 0.5, y: b ? b[1] + b[3] / 2 : 0.75, s: 1 };
+}
+// Claude's elements that have a box (only on the latest version: a fix is always about it)
+const elements = () => (onCurrent() ? (curVer()?.texts || []).filter((x) => x.box) : []);
+const moveFix = (id) => R.p.fixes.find((f) => f.kind === 'move' && f.textId === id && f.version === R.p.current && f.status !== 'done');
+function elBox(x) {
+  if (R.drag?.id === x.id) return R.drag.box;
+  const f = moveFix(x.id); return f ? f.box1 : x.box;
+}
+const elsAt = (t) => elements().filter((x) => t >= x.s && t < x.e);
+const elLabel = (x) => (x.kind && x.kind !== 'text' ? x.x : `"${x.x}"`);
+// zoom: { z, cx, cy } = how much, and the middle of what's visible (fractions of the picture)
+const zState = (r) => ({ z: 1 / r.w, cx: r.x + r.w / 2, cy: r.y + r.h / 2 });
+const zRect = (s) => { const w = 1 / s.z; return { z: Math.round(s.z * 100) / 100, x: r4(s.cx - w / 2), y: r4(s.cy - w / 2), w: r4(w), h: r4(w) }; };
+const zLabel = (z) => Math.round(z * 10) / 10;
+const zClamp = (s) => { const z = clamp(s.z, 1, 5), hw = 0.5 / z; return { z, cx: clamp(s.cx, hw, 1 - hw), cy: clamp(s.cy, hw, 1 - hw) }; };
+const zoomFixAt = (t) => (onCurrent() ? R.p.fixes.find((f) => f.zoom && f.status !== 'done' && (f.t == null || (t >= f.t - 0.01 && t < (f.e ?? f.t + 3)))) : null);
+
+function hitAt(p) {
+  const cb = capBox(); if (cb && inBox(p, cb)) return { kind: 'cap' };
+  const area = (x) => elBox(x)[2] * elBox(x)[3];
+  const hits = elsAt(R.v.currentTime).filter((x) => inBox(p, elBox(x), 0.015)).sort((a, b) => area(a) - area(b));
+  return hits[0] ? { kind: 'el', id: hits[0].id } : null;
+}
+function stateOf(tg) {
+  if (tg.kind === 'cap') return capState();
+  if (tg.kind === 'el') { const x = elements().find((e) => e.id === tg.id); return x ? elBox(x).slice() : null; }
+  return R.marking?.zoom || R.zoomDraft || (zoomFixAt(R.v.currentTime) ? zState(zoomFixAt(R.v.currentTime).zoom) : { z: 1, cx: 0.5, cy: 0.5 });
+}
+// one move: dx/dy = how far the finger(s) went, k = how much bigger, m0 → m1 = the middle of the fingers (for zoom)
+function applyMove(tg, base, { dx = 0, dy = 0, k = 1, m0, m1 }) {
+  const guides = { v: false, h: false };
+  if (tg.kind === 'cap') {
+    let x = base.x + dx, y = base.y + dy;
+    if (Math.abs(x - 0.5) < 0.025) { x = 0.5; guides.v = true; }
+    if (Math.abs(y - 0.5) < 0.02) { y = 0.5; guides.h = true; }
+    const hh = (capBox()?.[3] ?? 0.08) / 2;
+    R.p.capPos = { x: r4(clamp(x, 0.13, 0.87)), y: r4(clamp(y, Math.min(0.5, hh + 0.01), Math.max(0.5, 1 - hh - 0.01))), s: Math.round(clamp(base.s * k, 0.5, 2.5) * 100) / 100 };
+  } else if (tg.kind === 'el') {
+    const w = clamp(base[2] * k, 0.03, 1.2), h = base[3] * (w / base[2]);
+    let cx = base[0] + base[2] / 2 + dx, cy = base[1] + base[3] / 2 + dy;
+    if (Math.abs(cx - 0.5) < 0.025) { cx = 0.5; guides.v = true; }
+    if (Math.abs(cy - 0.5) < 0.02) { cy = 0.5; guides.h = true; }
+    cx = clamp(cx, 0.02, 0.98); cy = clamp(cy, 0.02, 0.98);
+    R.drag = { id: tg.id, box: [cx - w / 2, cy - h / 2, w, h] };
+  } else {
+    const z = clamp(base.z * k, 1, 5);
+    const ux = base.cx - 0.5 / base.z + m0.x / base.z, uy = base.cy - 0.5 / base.z + m0.y / base.z;
+    const s = zClamp({ z, cx: ux - m1.x / z + 0.5 / z, cy: uy - m1.y / z + 0.5 / z });
+    if (R.marking) R.marking.zoom = s; else R.zoomDraft = s;
+  }
+  R.guides = guides;
+  drawFrame();
+}
+async function commitMove(tg) {
+  R.guides = null;
+  if (tg.kind === 'cap') {
+    R.sel = { kind: 'cap' };
+    await save(['capPos']); renderPanel(); drawFrame();
+    if (!R.capTold) { R.capTold = true; toast('הכתוביות במקום החדש. ככה הן ייצאו בסרטון המוכן.'); }
+    return;
+  }
+  if (tg.kind === 'el') {
+    const x = elements().find((e) => e.id === tg.id); const box = R.drag?.box;
+    R.drag = null; R.sel = { kind: 'el', id: tg.id };
+    if (!x || !box) return drawFrame();
+    let f = moveFix(x.id);
+    const same = Math.abs(box[0] - x.box[0]) < 0.01 && Math.abs(box[1] - x.box[1]) < 0.01 && Math.abs(box[2] / x.box[2] - 1) < 0.03;
+    if (same) {
+      if (f && f.status === 'open') { R.p.fixes = R.p.fixes.filter((y) => y !== f); await save(['fixes']); renderAll(); toast('חזר למקום, התיקון בוטל'); } else drawFrame();
+      return;
+    }
+    if (f && f.status !== 'open') return drawFrame();
+    const k = box[2] / x.box[2];
+    const text = `להזיז את ${elLabel(x)}${k > 1.05 ? ' ולהגדיל' : k < 0.95 ? ' ולהקטין' : ''} למקום שסימנתי`;
+    const at = Math.round(R.v.currentTime * 100) / 100;
+    const isNew = !f;
+    if (f) Object.assign(f, { box1: box.map(r4), text, at });
+    else { f = { id: nextFixId(), kind: 'move', type: 'move', textId: x.id, version: R.p.current, t: x.s, e: x.e, at, from: x.x, box0: x.box, box1: box.map(r4), text, status: 'open', createdAt: Date.now() }; R.p.fixes.push(f); }
+    await save(['fixes']); renderMarks(); renderPanel(); renderBottom(); drawFrame();
+    toast(isNew ? `נוסף תיקון לקלוד: להזיז את ${elLabel(x)}. הוא יישלח יחד עם השאר.` : 'התיקון עודכן למקום החדש');
+    snapFix({ ...f, t: at }).catch(() => {});
+    return;
+  }
+  // zoom
+  if (R.marking) { R.marking.onZoom?.(); drawFrame(); return; }
+  const s = R.zoomDraft; R.zoomDraft = null;
+  if (!s) return drawFrame();
+  const old = zoomFixAt(R.v.currentTime);
+  if (old && old.status === 'open') {
+    if (s.z < 1.03) { R.p.fixes = R.p.fixes.filter((y) => y !== old); await save(['fixes']); renderAll(); toast('הזום בוטל'); return; }
+    old.zoom = zRect(s); old.text = old.text.replace(/×[\d.]+/, '×' + zLabel(s.z));
+    await save(['fixes']); renderAll(); toast('הזום עודכן');
+    snapFix({ ...old, t: old.t ?? R.v.currentTime }).catch(() => {});
+    return;
+  }
+  if (s.z < 1.03) return drawFrame();
+  fixSheet(null, { zoom: s });
+}
+
+function setupGestures() {
+  const vw = $('#vw');
+  const P = new Map(); // fingers on the picture: id -> { x, y } (screen)
+  let g = null;
+  const editable = () => !locked() && !R.rec;
+  const two = () => { const [a, b] = [...P.values()]; return { m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
+  const fr = (pt) => toFrame({ clientX: pt.x, clientY: pt.y });
+  // (re)start from where things are now, whenever a finger is added or lifted
+  const rebase = () => {
+    if (!g || !g.tg) return;
+    g.base = stateOf(g.tg);
+    if (P.size >= 2) { const t = two(); g.m0 = fr(t.m); g.d0 = t.d; g.p0 = null; }
+    else { const [pt] = [...P.values()]; g.p0 = fr(pt); g.m0 = null; }
+  };
+  const down = (e) => {
+    if (e.target.closest('.selbar')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { vw.setPointerCapture(e.pointerId); } catch {}
+    $('#coach').hidden = true;
+    if (P.size === 1) {
+      g = { sx: e.clientX, sy: e.clientY, t0: performance.now(), moved: false, multi: false, tg: null };
+      if (!editable()) return;
+      const p = toFrame(e);
+      if (R.marking) { if (R.marking.zoom) g.tg = { kind: 'zoom' }; }
+      else if (e.target.closest('.selh') && R.sel) { g.tg = R.sel; g.handle = true; }
+      else { const hit = hitAt(p); if (hit) g.tg = hit; }
+      rebase();
+      if (g.handle && g.tg) { const b = g.tg.kind === 'cap' ? capBox() : stateOf(g.tg); g.c = b ? { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 } : { x: 0.5, y: 0.5 }; g.hd0 = Math.hypot(p.x - g.c.x, p.y - g.c.y) || 0.01; }
+    } else if (P.size === 2 && g) {
+      g.multi = true; g.handle = false;
+      if (!editable()) return;
+      if (!g.tg) {
+        if (R.marking) { R.marking.zoom = R.marking.zoom || { z: 1, cx: 0.5, cy: 0.5 }; g.tg = { kind: 'zoom' }; }
+        else if (R.sel) g.tg = R.sel;
+        else if (onCurrent()) g.tg = { kind: 'zoom' };
+      }
+      if (g.tg) { pause(); g.moved = true; }
+      rebase();
+    }
+  };
+  const move = (e) => {
+    if (!P.has(e.pointerId) || !g) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!g.moved) {
+      if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < (e.pointerType === 'mouse' ? 4 : 8)) return;
+      g.moved = true; if (g.tg) pause();
+    }
+    if (!g.tg || !g.base) return;
+    e.preventDefault();
+    if (P.size >= 2 && g.m0) { const t = two(); const m1 = fr(t.m); applyMove(g.tg, g.base, { dx: m1.x - g.m0.x, dy: m1.y - g.m0.y, k: t.d / g.d0, m0: g.m0, m1 }); }
+    else if (g.p0) {
+      const p = toFrame(e);
+      if (g.handle) applyMove(g.tg, g.base, { k: Math.hypot(p.x - g.c.x, p.y - g.c.y) / g.hd0, m0: p, m1: p });
+      else applyMove(g.tg, g.base, { dx: p.x - g.p0.x, dy: p.y - g.p0.y, m0: g.p0, m1: p });
+    }
+  };
+  const up = (e) => {
+    if (!P.has(e.pointerId)) return;
+    P.delete(e.pointerId);
+    if (!g) return;
+    if (P.size) { rebase(); return; }
+    const done = g; g = null;
+    if (!done.moved && !done.multi && performance.now() - done.t0 < 600 && e.type === 'pointerup') return tap(e);
+    if (done.tg && done.moved) commitMove(done.tg);
+  };
+  const tap = (e) => {
+    if (R.marking) { if (!R.marking.zoom) onVideoClick(e); return; }
+    const hit = editable() ? hitAt(toFrame(e)) : null;
+    if (hit) {
+      R.sel = hit; drawFrame();
+      if (!R.selTold) { R.selTold = true; toast(coarse() ? 'גוררים כדי להזיז. בשתי אצבעות: גדול או קטן.' : 'גוררים כדי להזיז. הנקודה הכתומה בפינה, או Ctrl + גלגלת: גדול או קטן.', 4000); }
+      return;
+    }
+    if (R.sel) { R.sel = null; drawFrame(); return; }
+    togglePlay();
+  };
+  // a trackpad pinch (and Ctrl + mouse wheel) on a computer
+  let wT = null, wTg = null;
+  const wheel = (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    if (!editable()) return;
+    let tg = R.sel;
+    if (R.marking) { R.marking.zoom = R.marking.zoom || { z: 1, cx: 0.5, cy: 0.5 }; tg = { kind: 'zoom' }; }
+    if (!tg) { if (!onCurrent()) return; tg = { kind: 'zoom' }; }
+    const base = stateOf(tg); if (!base) return;
+    pause();
+    const p = toFrame(e);
+    // a mouse wheel click is ~100, a trackpad pinch sends many small steps: both end up gentle
+    applyMove(tg, base, { k: Math.exp(-clamp(e.deltaY, -60, 60) * 0.004), m0: p, m1: p });
+    wTg = tg; clearTimeout(wT); wT = setTimeout(() => { commitMove(wTg); }, 450);
+  };
+  const stopGesture = (e) => e.preventDefault(); // Safari's own page zoom
+  vw.addEventListener('pointerdown', down);
+  vw.addEventListener('pointermove', move);
+  vw.addEventListener('pointerup', up);
+  vw.addEventListener('pointercancel', up);
+  vw.addEventListener('wheel', wheel, { passive: false });
+  vw.addEventListener('gesturestart', stopGesture);
+  $('#selbar').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'done') { R.sel = null; drawFrame(); return; }
+    if (act === 'capreset') { R.p.capPos = null; R.sel = null; await save(['capPos']); renderPanel(); drawFrame(); toast('הכתוביות חזרו למקום הרגיל'); return; }
+    if (act === 'undo' && R.sel?.kind === 'el') {
+      const f = moveFix(R.sel.id); if (!f || f.status !== 'open') return;
+      R.p.fixes = R.p.fixes.filter((y) => y !== f); await save(['fixes']); renderAll(); toast('ההזזה בוטלה');
+    }
+  });
+  return () => { clearTimeout(wT); };
+}
+
+// What's drawn over the picture: moved elements, the selection box, guide lines, zoom.
+let elsKey = '', selbarKey = '';
+function drawOverlay(t) {
+  const vw = $('#vw'); if (!vw) return;
+  // zoom: the one being made now, or a zoom fix the user asked for, as a preview
+  const zf = !R.marking && !R.zoomDraft ? zoomFixAt(t) : null;
+  const zs = R.marking?.zoom || R.zoomDraft || (zf ? zState(zf.zoom) : null);
+  R.v.style.transform = zs && zs.z > 1.001 ? `translate(${-(zs.z * zs.cx - 0.5) * 100}%,${-(zs.z * zs.cy - 0.5) * 100}%) scale(${zs.z})` : '';
+  const zt = $('#ztag');
+  zt.hidden = !(zs && zs.z > 1.001);
+  if (!zt.hidden) zt.textContent = zf ? `תצוגה: הזום שביקשת ×${zLabel(zf.zoom.z)}` : `זום ×${(Math.round(zs.z * 10) / 10)}`;
+  // Claude's elements the user moved: the old place dimmed, a live copy in the new place
+  const moved = elsAt(t).filter((x) => moveFix(x.id) || R.drag?.id === x.id);
+  const key = moved.map((x) => x.id + elBox(x).join(',')).join('|');
+  const host = $('#els');
+  if (key !== elsKey) {
+    elsKey = key;
+    host.innerHTML = moved.map((x) => `<div class="oldbox" style="${boxCss(x.box)}"></div><canvas class="elghost" data-id="${esc(x.id)}" style="${boxCss(elBox(x))}"></canvas>`).join('');
+  }
+  if (moved.length && R.v.videoWidth) {
+    const r = frameRect(), dpr = Math.min(2, devicePixelRatio || 1), v = R.v;
+    for (const c of $$('canvas.elghost', host)) {
+      const x = moved.find((m) => m.id === c.dataset.id); if (!x) continue;
+      const b = elBox(x), cw = Math.max(1, Math.round(b[2] * r.width * dpr)), ch = Math.max(1, Math.round(b[3] * r.height * dpr));
+      if (c.width !== cw) c.width = cw; if (c.height !== ch) c.height = ch;
+      try { c.getContext('2d').drawImage(v, x.box[0] * v.videoWidth, x.box[1] * v.videoHeight, x.box[2] * v.videoWidth, x.box[3] * v.videoHeight, 0, 0, cw, ch); } catch {}
+    }
+  }
+  // selection
+  let sb = null, label = '', acts = '';
+  if (R.sel && !R.marking) {
+    if (R.sel.kind === 'cap') { sb = capBox(); label = 'כתוביות'; acts = R.p.capPos ? '<button data-act="capreset" aria-label="להחזיר את הכתוביות למקום הרגיל">איפוס</button>' : ''; }
+    else { const x = elsAt(t).find((e) => e.id === R.sel.id); if (x) { sb = elBox(x); label = x.x; const f = moveFix(x.id); acts = f && f.status === 'open' ? '<button data-act="undo" aria-label="לבטל את ההזזה">ביטול</button>' : ''; } }
+  }
+  const sel = $('#sel');
+  sel.hidden = !sb;
+  if (sb) sel.style.cssText = boxCss([sb[0] - 0.01, sb[1] - 0.008, sb[2] + 0.02, sb[3] + 0.016]);
+  const bar = $('#selbar');
+  bar.hidden = !sb;
+  if (sb) {
+    bar.classList.toggle('low', sb[1] < 0.2);
+    const k = label + acts;
+    if (k !== selbarKey) { selbarKey = k; bar.innerHTML = `<b>${esc(label)}</b>${acts}<button data-act="done">סיום</button>`; }
+  }
+  $('#gv').hidden = !R.guides?.v; $('#gh').hidden = !R.guides?.h;
+}
+
+// The first time in the room: one line on what the fingers can do on the picture.
+function showCoach() {
+  try { if (localStorage.getItem('heder-coach-gest')) return; localStorage.setItem('heder-coach-gest', '1'); } catch { return; }
+  const c = $('#coach');
+  c.textContent = coarse() ? 'אפשר לגרור טקסט על הסרטון למקום אחר, ולצבוט בשתי אצבעות כדי להגדיל' : 'אפשר לגרור טקסט על הסרטון למקום אחר. Ctrl + גלגלת מגדילה';
+  setTimeout(() => { c.hidden = false; }, 900);
+  setTimeout(() => { c.hidden = true; }, 7500);
 }
 
 /* voiceover takes play along with the video */
@@ -502,15 +816,16 @@ function whereLabel(f) {
   if (f.kind === 'range') return `קטע <span class="t ltr">${fmt(f.t)}–${fmt(f.e)}</span>`;
   if (f.kind === 'scene') return `סצנה: <span class="t">${esc(f.scene)}</span>`;
   if (f.kind === 'text') return `טקסט על המסך · <span class="t ltr">${fmt(f.t)}</span>`;
+  if (f.kind === 'move') return `על המסך · <span class="t ltr">${fmt(f.at ?? f.t)}</span>`;
   if (f.kind === 'free') return f.brief || (R.p && isFresh()) ? 'מה לעשות עם הסרטון' : 'כתיבה חופשית';
   return 'כל הסרטון';
 }
 function fixThumb(f) {
   if (f.snap) return `<img class="thumb" src="/media/p/${R.p.id}/${esc(f.snap)}" alt="">`;
-  return `<span class="thumb">${f.kind === 'free' ? I.pen : f.kind === 'text' ? I.text : I.whole}</span>`;
+  return `<span class="thumb">${f.kind === 'free' ? I.pen : f.kind === 'text' || f.kind === 'move' ? I.text : I.whole}</span>`;
 }
 const TYPES = [['shorten', 'לקצר', 'לקצר את '], ['lengthen', 'להאריך', 'להאריך את '], ['image', 'להחליף תמונה', 'להחליף את התמונה ב'],
-  ['text', 'לשנות טקסט', 'לשנות את הטקסט ל: '], ['move', 'להזיז', 'להזיז את '], ['sound', 'סאונד', 'בסאונד: '],
+  ['text', 'לשנות טקסט', 'לשנות את הטקסט ל: '], ['move', 'להזיז', 'להזיז את '], ['zoom', 'זום', 'זום: '], ['sound', 'סאונד', 'בסאונד: '],
   ['transition', 'מעבר', 'המעבר כאן: '], ['color', 'צבעים', 'בצבעים: ']];
 const typeName = (k) => (TYPES.find((x) => x[0] === k) || [])[1] || '';
 
@@ -556,7 +871,7 @@ function panelClaude(panel) {
   if (open.length || (p.free || '').trim()) {
     html += `<div class="sec-h"><span>יישלחו לקלוד</span></div><div class="items">${(p.free || '').trim() && isFresh() ? itemHTML({ id: '__free', kind: 'free', text: p.free, brief: true }, false, true) : ''}${open.map((f) => itemHTML(f, false, true)).join('')}${(p.free || '').trim() && !isFresh() ? itemHTML({ id: '__free', kind: 'free', text: p.free }, false, true) : ''}</div>`;
   } else if (!lastDone.length && !isFresh()) {
-    html += `<p class="hint">עוצרים על רגע שלא אהבת ולוחצים "+ תיקון". אפשר גם על קטע שלם או על כל הסרטון. הכול נשלח לקלוד יחד, בלחיצה אחת.</p>`;
+    html += `<p class="hint">עוצרים על רגע שלא אהבת ולוחצים "+ תיקון". אפשר גם על קטע שלם או על כל הסרטון. הכול נשלח לקלוד יחד, בלחיצה אחת.</p><p class="hint">${coarse() ? 'ועל הסרטון עצמו: גוררים טקסט למקום אחר, וצובטים בשתי אצבעות כדי לבקש זום.' : 'ועל הסרטון עצמו: גוררים טקסט למקום אחר, ו-Ctrl + גלגלת מבקשת זום.'}</p>`;
   }
   panel.innerHTML = html;
   bindSuggestions(panel); bindItems(panel);
@@ -578,6 +893,7 @@ function bindItems(panel) {
       if (id === '__free') return freeSheet();
       const f = R.p.fixes.find((x) => x.id === id); if (!f) return;
       if (f.kind === 'text' && f.status === 'open') { R.tab = 'caps'; $$('#tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', x.dataset.tab === 'caps')); renderPanel(); pause(); seek(f.t + 0.05); return; }
+      if (f.kind === 'move' && f.status !== 'done') { pause(); seek((f.at ?? f.t) + 0.01); R.sel = { kind: 'el', id: f.textId }; drawFrame(); return; }
       if (f.status === 'done' && f.t != null) return playFix(f);
       if (f.t != null) { pause(); seek(f.t); }
     };
@@ -594,18 +910,22 @@ function bindItems(panel) {
 
 function nextFixId() { return 'f' + (Math.max(0, ...R.p.fixes.map((f) => +String(f.id).replace(/\D/g, '') || 0)) + 1); }
 
-function fixSheet(again) {
+function fixSheet(again, opts = {}) {
   if (locked()) return;
   pause();
+  R.sel = null;
+  const z0 = opts.zoom || (again?.zoom ? zState(again.zoom) : null);
   const t0 = again?.t ?? R.v.currentTime;
   if (again?.t != null) seek(again.t);
   const scene = again?.kind === 'scene' ? scenes().find((s) => s.name === again.scene) : sceneAt(t0);
-  let scope = again ? (again.kind === 'free' || again.kind === 'text' ? 'all' : again.kind) : 'at';
+  let scope = again ? (again.kind === 'free' || again.kind === 'text' || again.kind === 'move' ? 'all' : again.kind) : z0 ? (scene ? 'scene' : 'all') : 'at';
   if (scope === 'scene' && !scene) scope = 'range';
   let span = again?.e ? Math.max(1, Math.round(again.e - again.t)) : 2;
-  let type = again?.type || null;
+  let type = z0 ? 'zoom' : again?.type || null;
   const files = [];
-  R.marking = { point: again?.point || null };
+  R.marking = { point: z0 ? null : again?.point || null, zoom: z0 };
+  const zText = () => `זום ×${zLabel(R.marking.zoom.z)} על מה שסימנתי`;
+  let autoText = z0 && !again ? zText() : '';
   $('#markhint').hidden = false; $('#vw').classList.add('marking');
   drawFrame();
   // No click-catching backdrop here: the video above the sheet must stay clickable for marking a spot.
@@ -620,7 +940,7 @@ function fixSheet(again) {
     </div>
     <div class="chips" id="spans" hidden>${[2, 5, 10].map((s) => `<button data-span="${s}">${s} שניות</button>`).join('')}<button data-span="end">עד הסוף</button></div>
     <div class="types" id="types" aria-label="מה לעשות">${TYPES.map(([k, n]) => `<button data-type="${k}">${n}</button>`).join('')}</div>
-    <textarea class="field" id="fixtext" placeholder="מה לשנות? אפשר לבחור למעלה, או לכתוב במילים שלך"></textarea>
+    <textarea class="field" id="fixtext" placeholder="מה לשנות? אפשר לבחור למעלה, או לכתוב במילים שלך">${esc(autoText)}</textarea>
     <div class="attrow"><label class="ghost attbtn">${I.clip}צרף קובץ<input type="file" id="attin" accept="image/*,video/*,audio/*,.pdf" multiple hidden></label><div class="atts" id="attlist"></div></div>
     <div class="acts"><button class="primary" id="ok">הוסף תיקון</button><button class="secondary" id="cancel">ביטול</button></div>
   </div>`);
@@ -629,7 +949,9 @@ function fixSheet(again) {
     $('#spans', box).hidden = scope !== 'range';
     $$('[data-span]', box).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.span === String(span))));
     $$('[data-type]', box).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === type)));
-    $('#markhint').hidden = scope === 'all';
+    const zoomy = R.marking.zoom || type === 'zoom';
+    $('#markhint').textContent = zoomy ? (coarse() ? 'צובטים ומזיזים את התמונה עד שרואים בדיוק מה שצריך' : 'Ctrl + גלגלת ואז גרירה: עד שרואים בדיוק מה שצריך') : 'לחץ על המקום בתמונה כדי להראות לקלוד (לא חובה)';
+    $('#markhint').hidden = scope === 'all' && !zoomy;
     if (scope === 'all') { R.marking.point = null; drawFrame(); }
     $('#attlist', box).innerHTML = files.map((f, i) => `<span class="att">${I.clip}${esc(f.name)}<button data-rm="${i}" aria-label="הסר קובץ">×</button></span>`).join('');
     $$('[data-rm]', box).forEach((b) => { b.onclick = () => { files.splice(+b.dataset.rm, 1); sync(); }; });
@@ -643,20 +965,30 @@ function fixSheet(again) {
     if (!ta.value.trim() || (prev && ta.value === prev[2])) ta.value = starter;
     sync(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   }; });
+  // the user pinched the picture while the sheet is open
+  R.marking.onZoom = () => {
+    const ta = $('#fixtext', box);
+    type = 'zoom'; R.marking.point = null;
+    if (!ta.value.trim() || ta.value === autoText || ta.value === 'זום: ') { autoText = zText(); ta.value = autoText; }
+    sync();
+  };
   $('#attin', box).onchange = (e) => {
     for (const f of e.target.files) { if (f.size > 200 * 1024 * 1024) toast('הקובץ ' + f.name + ' גדול מדי (עד 200MB)'); else files.push(f); }
     e.target.value = ''; sync();
   };
   const close = () => { scrim.remove(); box.remove(); R.marking = null; $('#markhint').hidden = true; $('#vw').classList.remove('marking'); drawFrame(); };
+  const zoomNow = () => (R.marking?.zoom && R.marking.zoom.z > 1.02 ? zRect(R.marking.zoom) : null);
   scrim.onclick = close; $('#cancel', box).onclick = close;
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   $('#ok', box).onclick = async () => {
     const text = $('#fixtext', box).value.trim();
     const starterOnly = TYPES.some((x) => x[2].trim() === text);
     if (!text || (starterOnly && !files.length)) { $('#fixtext', box).focus(); $('#fixtext', box).placeholder = 'כתוב במילה או שתיים מה לשנות'; return; }
-    const f = { id: nextFixId(), kind: scope, text, status: 'open', createdAt: Date.now(), point: scope === 'all' ? null : R.marking.point };
+    const zoom = zoomNow();
+    const f = { id: nextFixId(), kind: scope, text, status: 'open', createdAt: Date.now(), point: scope === 'all' || zoom ? null : R.marking.point };
     if (type) f.type = type;
-    if (scope === 'scene') { f.t = scene.s; f.e = scene.e; f.scene = scene.name; f.point = R.marking.point; }
+    if (zoom) f.zoom = zoom;
+    if (scope === 'scene') { f.t = scene.s; f.e = scene.e; f.scene = scene.name; f.point = zoom ? null : R.marking.point; }
     else if (scope !== 'all') f.t = Math.round(t0 * 100) / 100;
     if (scope === 'range') f.e = span === 'end' ? Math.round(dur() * 100) / 100 : Math.min(dur(), Math.round((t0 + span) * 100) / 100);
     if (again) f.again = again.id;
@@ -664,7 +996,7 @@ function fixSheet(again) {
     close();
     await save(['fixes']);
     renderAll(); toast(files.length ? 'התיקון נוסף. מעלה את הקבצים…' : 'התיקון נוסף. הוא יישלח לקלוד יחד עם השאר.');
-    if (f.t != null) { if (scope === 'scene' && Math.abs(R.v.currentTime - t0) > 0.05) seek(t0); await snapFix({ ...f, t: scope === 'scene' ? t0 : f.t }).catch(() => {}); }
+    if (f.t != null || f.zoom) { if (Math.abs(R.v.currentTime - t0) > 0.05) seek(t0); await snapFix({ ...f, t: f.t == null || scope === 'scene' ? t0 : f.t }).catch(() => {}); }
     for (const file of files) {
       try { await chain; const np = await api(`/p/${R.p.id}/attach?fix=${f.id}&name=${encodeURIComponent(file.name)}`, { method: 'POST', raw: file, type: file.type || 'application/octet-stream' }); R.p = np; }
       catch (e) { toast(e.message); }
@@ -673,6 +1005,8 @@ function fixSheet(again) {
   };
   document.body.append(scrim, box);
   sync();
+  const chosen = $('[data-type][aria-pressed="true"]', box);
+  if (chosen) chosen.scrollIntoView({ block: 'nearest', inline: 'center' });
   setTimeout(() => $('#fixtext', box).focus(), 30);
 }
 
@@ -682,7 +1016,28 @@ async function snapFix(f) {
   const w = Math.min(720, v.videoWidth), hh = Math.round((w * v.videoHeight) / v.videoWidth);
   const c = document.createElement('canvas'); c.width = w; c.height = hh;
   const g = c.getContext('2d'); g.drawImage(v, 0, 0, w, hh);
-  if (f.point) { g.strokeStyle = '#FD902A'; g.lineWidth = Math.max(4, w / 90); g.beginPath(); g.arc(f.point.x * w, f.point.y * hh, w * 0.11, 0, Math.PI * 2); g.stroke(); }
+  const lw = Math.max(4, w / 90);
+  if (f.point) { g.strokeStyle = '#FD902A'; g.lineWidth = lw; g.beginPath(); g.arc(f.point.x * w, f.point.y * hh, w * 0.11, 0, Math.PI * 2); g.stroke(); }
+  if (f.box0 && f.box1) {
+    const [a, b] = [f.box0, f.box1].map((x) => [x[0] * w, x[1] * hh, x[2] * w, x[3] * hh]);
+    g.lineWidth = lw * 0.6; g.setLineDash([lw * 2, lw * 1.4]); g.strokeStyle = '#F6EADC'; g.strokeRect(...a); g.setLineDash([]);
+    g.lineWidth = lw; g.strokeStyle = '#FD902A'; g.strokeRect(...b);
+    // the arrow runs from the edge of the old box to the edge of the new one, so it never covers the words
+    const c1 = [a[0] + a[2] / 2, a[1] + a[3] / 2], c2 = [b[0] + b[2] / 2, b[1] + b[3] / 2], D = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]) || 1;
+    const u = [(c2[0] - c1[0]) / D, (c2[1] - c1[1]) / D];
+    const out = (bx) => Math.min(Math.abs(u[0]) > 1e-6 ? bx[2] / 2 / Math.abs(u[0]) : Infinity, Math.abs(u[1]) > 1e-6 ? bx[3] / 2 / Math.abs(u[1]) : Infinity) + lw;
+    const s1 = out(a), s2 = out(b);
+    const p1 = [c1[0] + u[0] * s1, c1[1] + u[1] * s1], p2 = [c2[0] - u[0] * s2, c2[1] - u[1] * s2], L = D - s1 - s2;
+    if (L > w * 0.04) {
+      const ang = Math.atan2(u[1], u[0]), hd = Math.min(L * 0.35, w * 0.05);
+      g.beginPath(); g.moveTo(...p1); g.lineTo(...p2); g.lineTo(p2[0] - hd * Math.cos(ang - 0.45), p2[1] - hd * Math.sin(ang - 0.45)); g.moveTo(...p2); g.lineTo(p2[0] - hd * Math.cos(ang + 0.45), p2[1] - hd * Math.sin(ang + 0.45)); g.stroke();
+    }
+  }
+  if (f.zoom) {
+    const z = [f.zoom.x * w, f.zoom.y * hh, f.zoom.w * w, f.zoom.h * hh];
+    g.fillStyle = 'rgba(15,13,26,.55)'; g.fillRect(0, 0, w, z[1]); g.fillRect(0, z[1] + z[3], w, hh - z[1] - z[3]); g.fillRect(0, z[1], z[0], z[3]); g.fillRect(z[0] + z[2], z[1], w - z[0] - z[2], z[3]);
+    g.lineWidth = lw; g.strokeStyle = '#FD902A'; g.strokeRect(...z);
+  }
   const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
   await chain;
   const r = await api(`/p/${R.p.id}/snap?fix=${f.id}`, { method: 'POST', raw: blob, type: 'image/png' });
@@ -742,7 +1097,7 @@ function freeSheet() {
 /* captions tab */
 function panelCaps(panel) {
   const caps = R.p.caps;
-  const texts = curVer()?.texts || [];
+  const texts = (curVer()?.texts || []).filter((x) => !x.kind || x.kind === 'text'); // a logo or sticker can be moved, but has no words to fix
   if (!caps.length && !texts.length) {
     panel.innerHTML = `<div class="empty"><b>אין טקסט לתיקון בסרטון הזה</b><span>אם יש טקסט שצרוב בתמונה, מבקשים מקלוד בלשונית "לקלוד": עוצרים עליו, לוחצים "+ תיקון" ובוחרים "לשנות טקסט".</span></div>`;
     return;
@@ -754,15 +1109,17 @@ function panelCaps(panel) {
   if (caps.length) {
     html += `<div class="sec-h"><span>כתוביות</span><span class="hint">מתקנים בעצמך, מיד</span></div>
     <p class="hint">לוחצים על שורה ומתקנים. השינוי מופיע בסרטון מיד, בלי לחכות לקלוד. <a class="link" href="#/settings">עיצוב: ${names[st.preset] || 'נקי'}</a></p>
+    <p class="hint">${coarse() ? 'רוצה אותן במקום אחר? גוררים את הכתוביות על הסרטון, ובשתי אצבעות מגדילים או מקטינים.' : 'רוצה אותן במקום אחר? גוררים את הכתוביות על הסרטון. הנקודה הכתומה בפינה, או Ctrl + גלגלת, מגדילה ומקטינה.'}${R.p.capPos ? ' <button class="link" id="capReset">להחזיר למקום הרגיל</button>' : ''}</p>
     ${caps.map((c, i) => `<div class="cl" data-i="${i}"><span class="t ltr">${fmt(c.s)}</span><input id="cap${i}" data-i="${i}" value="${esc(c.x)}" aria-label="כתובית בשנייה ${fmt(c.s)}" ${locked() ? 'disabled' : ''}><span>${c.x !== c.orig ? '<span class="fixed">תוקן</span>' : ''}</span></div>${R.glSug && R.glSug.i === i ? `<div class="gl">להוסיף <b>${esc(R.glSug.right)}</b> למילון, במקום <b>${esc(R.glSug.wrong)}</b>? <button id="glok">הוסף</button><button class="link" id="glno">לא</button></div>` : ''}`).join('')}`;
   }
   if (texts.length) {
     html += `<div class="sec-h"><span>טקסט על המסך</span><span class="hint">קלוד מתקן</span></div>
-    <p class="hint">כותרות, מחירים וכיתובים שהם חלק מהעיצוב. מתקנים את המילים כאן, וקלוד מחליף אותן בדיוק בגרסה הבאה.</p>
-    ${texts.map((x) => { const f = textFix(x); return `<div class="cl tx" data-tid="${esc(x.id)}" data-s="${x.s}" data-e="${x.e}"><span class="t ltr">${fmt(x.s)}</span><input id="tx-${esc(x.id)}" data-tid="${esc(x.id)}" value="${esc(f ? f.to : x.x)}" aria-label="טקסט על המסך בשנייה ${fmt(x.s)}" ${locked() || f?.status === 'sent' ? 'disabled' : ''}><span>${f ? `<span class="fixed sendtag">${f.status === 'sent' ? 'נשלח' : 'יישלח לקלוד'}</span>` : ''}</span></div>`; }).join('')}`;
+    <p class="hint">כותרות, מחירים וכיתובים שהם חלק מהעיצוב. מתקנים את המילים כאן, וקלוד מחליף אותן בדיוק בגרסה הבאה.${texts.some((x) => x.box) ? ' אפשר גם לגרור אותם על הסרטון למקום אחר, וקלוד יזיז.' : ''}</p>
+    ${texts.filter((x) => !x.kind || x.kind === 'text').map((x) => { const f = textFix(x); return `<div class="cl tx" data-tid="${esc(x.id)}" data-s="${x.s}" data-e="${x.e}"><span class="t ltr">${fmt(x.s)}</span><input id="tx-${esc(x.id)}" data-tid="${esc(x.id)}" value="${esc(f ? f.to : x.x)}" aria-label="טקסט על המסך בשנייה ${fmt(x.s)}" ${locked() || f?.status === 'sent' ? 'disabled' : ''}><span>${f ? `<span class="fixed sendtag">${f.status === 'sent' ? 'נשלח' : 'יישלח לקלוד'}</span>` : ''}</span></div>`; }).join('')}`;
   }
   panel.innerHTML = html;
-  $$('.cl.tx input', panel).forEach((inp) => {
+  if ($('#capReset')) $('#capReset').onclick = async () => { R.p.capPos = null; R.sel = null; await save(['capPos']); renderPanel(); toast('הכתוביות חזרו למקום הרגיל'); };
+  $('.cl.tx input', panel).forEach((inp) => {
     const x = texts.find((t) => t.id === inp.dataset.tid);
     inp.onfocus = () => { R.typing = true; pause(); seek(x.s + Math.min(0.3, (x.e - x.s) / 2)); };
     inp.onblur = () => { R.typing = false; };

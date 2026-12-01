@@ -59,7 +59,7 @@ const inside = (root, rel) => {
 };
 
 // Fields the page may change on a project.
-const EDITABLE = ['fixes', 'free', 'caps', 'takes', 'title'];
+const EDITABLE = ['fixes', 'free', 'caps', 'takes', 'title', 'capPos'];
 
 async function api(req, res, parts, url) {
   const [, , a, b, c, d] = parts; // '', 'api', ...
@@ -123,7 +123,7 @@ async function api(req, res, parts, url) {
       if (p.status === 'sent') return fail(res, 409, 'קלוד כבר עובד על הסרטון הזה');
       for (const k of EDITABLE) if (k in body) p[k] = body[k];
       for (const f of p.fixes) if (!f.id) f.id = nextFixId(p);
-      if (p.status === 'ready' && ('caps' in body || 'takes' in body)) { p.status = 'waiting'; p.ready = null; }
+      if (p.status === 'ready' && ('caps' in body || 'takes' in body || 'capPos' in body)) { p.status = 'waiting'; p.ready = null; }
       return send(res, 200, saveProject(p));
     }
     if (c === 'snap' && M === 'POST') {

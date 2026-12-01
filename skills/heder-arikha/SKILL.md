@@ -42,10 +42,12 @@ Run `ROOM settings` and follow what it prints: brand colors, logo file, caption 
 4. **An on-screen texts file** whenever the design has text in the picture (titles, prices, names, calls to action), so the user can correct the exact words:
 
    ```json
-   [{"id": "title", "start": 0.2, "end": 2.8, "text": "תחרות זה לא מילה גסה"}, {"id": "cta", "start": 13.0, "end": 15.8, "text": "הפרק המלא בפודקאסט"}]
+   [{"id": "title", "start": 0.2, "end": 2.8, "text": "תחרות זה לא מילה גסה", "box": [0.1, 0.45, 0.8, 0.09]},
+    {"id": "cta", "start": 13.0, "end": 15.8, "text": "הפרק המלא בפודקאסט", "box": [0.2, 0.39, 0.6, 0.05]},
+    {"id": "logo", "kind": "logo", "start": 13.0, "end": 15.8, "text": "לוגו", "box": [0.38, 0.8, 0.24, 0.1]}]
    ```
 
-   Keep each id stable between versions for the same element.
+   Keep each id stable between versions for the same element. **Always add `box`**: where the element sits at its resting place, as `[left, top, width, height]` fractions of the frame (pixels work too). With it the user can drag the element to a new spot and pinch it bigger or smaller, right on the video, and you get the exact new box. List a logo, sticker or picture you placed with `"kind": "logo"` / `"image"` / `"sticker"` and a short Hebrew label as `text`: it can be moved, but it isn't offered as text to correct.
 
 ## 3. Open it in the room
 
@@ -73,7 +75,9 @@ Run it in the foreground with a 600000 ms timeout. Exit code 3 means they haven'
 2. Apply every fix in your own source project, then re-render. Never edit files inside the room's data folder.
    - A fix on a scene applies to that whole scene.
    - An on-screen text fix gives the exact new wording: use it letter for letter.
-   - A fix may carry a type (shorten, replace an image, change text, move, sound, transition, colors) and files the user attached (their logo, a photo, a clip). Use their files; don't swap in something else.
+   - A fix may carry a type (shorten, replace an image, change text, move, zoom, sound, transition, colors) and files the user attached (their logo, a photo, a clip). Use their files; don't swap in something else.
+   - An element the user dragged on the video comes with its old box and the exact new box. Put it there, at that size. Keep its look, timing and animation, and update its `box` in the next texts file.
+   - A zoom fix (they pinched the video) gives the exact part of the picture to show. The frame image has it as an orange rectangle.
 3. Keep the caption texts the user corrected by hand (they're listed). The working captions file it prints already contains their corrections; start from it.
 4. Voiceover takes are mixed by the room on export. Don't bake them in. If your change moves timing before a take, say so in that fix's reply.
 5. Write a replies file: one short Hebrew sentence per fix id that says concretely what you did ("הוספתי זום-אין עדין על הפנים מ-0:02.6"). If you couldn't do something, say why and ask.

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { PROJECTS_DIR, SETTINGS_FILE, ensureDirs, writeJsonAtomic, readJson } from './paths.mjs';
-import { parseCaptionsFile, applyGlossary, toClaudeJson, parseScenesFile, parseTextsFile } from './captions.mjs';
+import { parseCaptionsFile, applyGlossary, toClaudeJson, parseScenesFile, parseTextsFile, normBox } from './captions.mjs';
 import { probe, thumbnail, filmstrip } from './media.mjs';
 
 export const DEFAULT_SETTINGS = {
@@ -89,7 +89,7 @@ async function importVersion(p, n, video, captionsFile, extra = {}) {
   caps = applyGlossary(caps, getSettings().glossary);
   if (captionsFile) fs.writeFileSync(path.join(dir, `v${n}.captions.json`), JSON.stringify(toClaudeJson(caps), null, 2));
   const scenes = extra.scenes ? parseScenesFile(extra.scenes) : [];
-  const texts = extra.texts ? parseTextsFile(extra.texts) : [];
+  const texts = (extra.texts ? parseTextsFile(extra.texts) : []).map((x) => { const box = normBox(x.box, meta.width, meta.height); const { box: _b, ...rest } = x; return box ? { ...rest, box } : rest; });
   return { version: { n, file, thumb, strip: fs.existsSync(path.join(dir, strip)) ? strip : null, ...meta, source: path.resolve(video), captions: captionsFile ? `v${n}.captions.json` : null, scenes, texts, createdAt: Date.now() }, caps };
 }
 

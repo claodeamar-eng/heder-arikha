@@ -54,7 +54,7 @@ async function run(p, job) {
 
   const fc = [];
   if (caps.length) {
-    fs.writeFileSync(path.join(work, 'captions.ass'), buildAss(caps, style, font, v.width, v.height));
+    fs.writeFileSync(path.join(work, 'captions.ass'), buildAss(caps, style, font, v.width, v.height, p.capPos || null));
     fc.push('[0:v]subtitles=captions.ass:fontsdir=fonts[vout]');
   } else fc.push('[0:v]null[vout]');
 

@@ -49,12 +49,29 @@ export function parseScenesFile(file) {
     .filter((x) => isFinite(x.s) && isFinite(x.e) && x.e > x.s && x.name).sort((a, b) => a.s - b.s);
 }
 
-// On-screen texts that are part of the design (titles, prices, calls to action): [{"start":0.2,"end":2.8,"text":"..."}]
+// On-screen elements that are part of the design (titles, prices, calls to action, a logo):
+// [{"id":"title","start":0.2,"end":2.8,"text":"...","box":[x,y,w,h]}]. box = where it sits, as fractions of the frame
+// (or pixels, fixed later by normBox). kind "logo" / "image" / "sticker" = movable, but not a text to correct.
 export function parseTextsFile(file) {
   const j = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
-  const arr = Array.isArray(j) ? j : (j.texts || j.lines || []);
-  return arr.map((x, i) => ({ id: String(x.id ?? 'x' + (i + 1)), s: r2(+(x.start ?? x.s)), e: r2(+(x.end ?? x.e)), x: String(x.text ?? x.x ?? '').trim() }))
-    .filter((x) => isFinite(x.s) && isFinite(x.e) && x.e > x.s && x.x).sort((a, b) => a.s - b.s);
+  const arr = Array.isArray(j) ? j : (j.texts || j.lines || j.elements || []);
+  return arr.map((x, i) => {
+    const o = { id: String(x.id ?? 'x' + (i + 1)), s: r2(+(x.start ?? x.s)), e: r2(+(x.end ?? x.e)), x: String(x.text ?? x.x ?? x.label ?? '').trim() };
+    const b = Array.isArray(x.box) ? x.box : x.box && typeof x.box === 'object' ? [x.box.x, x.box.y, x.box.w ?? x.box.width, x.box.h ?? x.box.height] : null;
+    if (b && b.length === 4 && b.every((v) => isFinite(+v)) && +b[2] > 0 && +b[3] > 0) o.box = b.map(Number);
+    if (x.kind && x.kind !== 'text') o.kind = String(x.kind);
+    return o;
+  }).filter((x) => isFinite(x.s) && isFinite(x.e) && x.e > x.s && x.x).sort((a, b) => a.s - b.s);
+}
+// Boxes in pixels become fractions of the frame; anything outside the frame is clipped.
+export function normBox(b, W, H) {
+  if (!b) return undefined;
+  let [x, y, w, h] = b;
+  if (Math.max(x, y, w, h) > 1.5) { x /= W; y /= H; w /= W; h /= H; }
+  const c = (v) => Math.max(0, Math.min(1, v));
+  const x1 = c(x), y1 = c(y), x2 = c(x + w), y2 = c(y + h);
+  if (x2 - x1 < 0.005 || y2 - y1 < 0.005) return undefined;
+  return [x1, y1, x2 - x1, y2 - y1].map((v) => Math.round(v * 10000) / 10000);
 }
 
 export function toClaudeJson(caps) {
@@ -97,10 +114,16 @@ const assTime = (t) => {
 const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/[{}]/g, '').replace(/\n/g, '\\N');
 
 // style = settings.captions; font = { family, bold } resolved by the caller
-export function buildAss(caps, style = {}, font = { family: 'Assistant ExtraBold', bold: false }, W = 1080, H = 1920) {
+// Captions the user moved on the video: their center (x, y) and size (s). The text wraps inside a band around x that stays in the frame.
+export const capHalf = (x) => Math.max(0.1, Math.min(0.42, x - 0.03, 0.97 - x));
+export function buildAss(caps, style = {}, font = { family: 'Assistant ExtraBold', bold: false }, W = 1080, H = 1920, at = null) {
   const preset = style.preset || 'clean';
   let size = (SIZE[style.size] || SIZE.m) * H;
   if (preset === 'center') size *= 1.35;
+  if (at) size *= Math.max(0.4, Math.min(3, +at.s || 1));
+  const half = at ? capHalf(at.x) : 0;
+  const ml = at ? Math.round((at.x - half) * W) : 0, mr = at ? Math.round((1 - at.x - half) * W) : 0;
+  const lead = at ? `{\\an5\\pos(${Math.round(at.x * W)},${Math.round(at.y * H)})}` : '';
   const pos = preset === 'center' ? 'middle' : (style.position || 'bottom');
   const align = pos === 'top' ? 8 : pos === 'middle' ? 5 : 2;
   const marginV = Math.round(pos === 'top' ? H * 0.14 : pos === 'middle' ? 0 : H * 0.22);
@@ -126,10 +149,10 @@ export function buildAss(caps, style = {}, font = { family: 'Assistant ExtraBold
       words.forEach((w, i) => {
         const end = i < words.length - 1 ? words[i + 1].s : c.e;
         const txt = words.map((x, j) => (j === i ? `{\\c${assColor(accent)}}${esc(x.w)}{\\c${primary}}` : esc(x.w))).join(' ');
-        lines.push(`Dialogue: 0,${assTime(Math.max(c.s, w.s))},${assTime(end)},Cap,,0,0,0,,${txt}`);
+        lines.push(`Dialogue: 0,${assTime(Math.max(c.s, w.s))},${assTime(end)},Cap,,${ml},${mr},0,,${lead}${txt}`);
       });
     } else {
-      lines.push(`Dialogue: 0,${assTime(c.s)},${assTime(c.e)},Cap,,0,0,0,,${esc(c.x)}`);
+      lines.push(`Dialogue: 0,${assTime(c.s)},${assTime(c.e)},Cap,,${ml},${mr},0,,${lead}${esc(c.x)}`);
     }
   }
   return lines.join('\n') + '\n';

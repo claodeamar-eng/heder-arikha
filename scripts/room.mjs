@@ -65,20 +65,30 @@ function feedbackText(p) {
   } else if (v.source) L.push(`Original file you rendered: ${v.source}`);
   L.push('');
   L.push(fresh ? '## What the user wants (do all of it, then reply to each by id)' : '## Fixes for you (apply every one, then reply to each by id)');
-  const TYPES = { shorten: 'shorten', lengthen: 'lengthen', image: 'replace an image', text: 'change text', move: 'move something', sound: 'sound/music', transition: 'transition', color: 'colors' };
+  const TYPES = { shorten: 'shorten', lengthen: 'lengthen', image: 'replace an image', text: 'change text', move: 'move something', zoom: 'zoom / reframe', sound: 'sound/music', transition: 'transition', color: 'colors' };
+  const pc = (v) => Math.round(v * 1000) / 10 + '%';
+  const boxTxt = (b) => `x=${pc(b[0])} y=${pc(b[1])} w=${pc(b[2])} h=${pc(b[3])}`;
   for (const f of round) {
     let where = f.kind === 'at' ? `at ${fmt(f.t)}` : f.kind === 'range' ? `range ${fmt(f.t)}–${fmt(f.e)}`
       : f.kind === 'scene' ? `scene "${f.scene}" (${fmt(f.t)}–${fmt(f.e)})`
-      : f.kind === 'text' ? `on-screen text ${fmt(f.t)}–${fmt(f.e)}` : f.kind === 'free' ? (fresh ? 'the user\'s request for the whole video' : 'free writing (whole video)') : 'whole video';
+      : f.kind === 'text' ? `on-screen text ${fmt(f.t)}–${fmt(f.e)}`
+      : f.kind === 'move' ? `on-screen element "${f.from}" (id ${f.textId}, ${fmt(f.t)}–${fmt(f.e)})` : f.kind === 'free' ? (fresh ? 'the user\'s request for the whole video' : 'free writing (whole video)') : 'whole video';
     let line = f.kind === 'text'
       ? `- [${f.id}] ${where}: change the text "${f.from}" to exactly "${f.to}"`
-      : `- [${f.id}] ${where}${f.type ? ` (${TYPES[f.type] || f.type})` : ''}: "${f.text}"`;
+      : f.kind === 'move' && f.box0 && f.box1
+        ? `- [${f.id}] ${where}: the user dragged it on the video. Move it (and resize it) so it sits exactly in the new box, and keep everything else about it.
+  now: ${boxTxt(f.box0)} → new: ${boxTxt(f.box1)} (top-left corner + size, fractions of the frame)${Math.abs(f.box1[2] / f.box0[2] - 1) > 0.03 ? ` · size ×${(f.box1[2] / f.box0[2]).toFixed(2)}` : ''}${f.note ? `
+  the user added: "${f.note}"` : ''}`
+        : `- [${f.id}] ${where}${f.type ? ` (${TYPES[f.type] || f.type})` : ''}: "${f.text}"`;
+    if (f.zoom) line += `
+  zoom: the user pinched the video. Reframe to ×${f.zoom.z} so the frame shows only this part of the current picture: ${boxTxt([f.zoom.x, f.zoom.y, f.zoom.w, f.zoom.h])} (orange rectangle in the frame image). A smooth punch-in is fine.`;
     if (f.files?.length) line += `\n  files the user attached (use them): ${f.files.map((x) => path.join(dir, x.file)).join(' | ')}`;
     if (f.point) line += ` · marked spot x=${Math.round(f.point.x * 100)}% y=${Math.round(f.point.y * 100)}% of the frame`;
     if (f.snap) line += `\n  frame image (look at it): ${path.join(dir, f.snap)}`;
     if (f.again) line += `\n  (the user says your previous fix for ${f.again} is still not right)`;
     L.push(line);
   }
+  if (p.capPos) L.push('', `Captions (the room draws them) now sit with their center at x=${pc(p.capPos.x)} y=${pc(p.capPos.y)} of the frame, size ×${(+p.capPos.s || 1).toFixed(2)}. Keep titles and graphics away from that spot.`);
   const corr = p.caps.filter((c) => c.x !== c.orig);
   if (corr.length) {
     L.push('', '## Captions the user corrected by hand (keep these exact texts in your next captions file)');
