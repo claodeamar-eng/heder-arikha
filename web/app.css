@@ -143,6 +143,13 @@ textarea.field{min-height:92px;resize:vertical}
 .room.full .dock>*{max-width:960px;margin-inline:auto}
 .room.full .tc,.room.full .spd button#spd{color:var(--cream)}
 .room.full.calm .dock{opacity:0;pointer-events:none}
+.room.full.sheeted .stagecol{bottom:var(--sheet-h,50dvh)}
+/* the empty parts of the bar let a finger through to the picture; while dragging, the bar steps aside */
+.room.full .dock{pointer-events:none}
+.room.full .dock button,.room.full .dock .track{pointer-events:auto}
+.room.full.busy .dock{opacity:0;pointer-events:none}
+.room.full.busy .dock *,.room.full.calm .dock *{pointer-events:none}
+.room.full.sheeted .dock{display:none}
 /* a phone held sideways: a slim bar, so the picture stays visible */
 @media (max-height:520px){
   .room.full .dock{padding-top:18px}

@@ -595,11 +595,13 @@ async function commitMove(tg) {
   fixSheet(null, { zoom: s });
 }
 
+// while a finger is moving something, the full-screen controls step aside
+const busy = (on) => $('.room')?.classList.toggle('busy', on);
 function setupGestures() {
   const vw = $('#vw');
   const P = new Map(); // fingers on the picture: id -> { x, y } (screen)
   let g = null;
-  const editable = () => !locked() && !R.rec && !R.full;
+  const editable = () => !locked() && !R.rec;
   const two = () => { const [a, b] = [...P.values()]; return { m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
   const fr = (pt) => toFrame({ clientX: pt.x, clientY: pt.y });
   // (re)start from where things are now, whenever a finger is added or lifted
@@ -632,7 +634,7 @@ function setupGestures() {
         else if (R.sel) g.tg = R.sel;
         else if (onCurrent()) g.tg = { kind: 'zoom' };
       }
-      if (g.tg) { pause(); g.moved = true; }
+      if (g.tg) { pause(); g.moved = true; busy(true); }
       rebase();
     }
   };
@@ -641,7 +643,7 @@ function setupGestures() {
     P.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!g.moved) {
       if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < (e.pointerType === 'mouse' ? 4 : 8)) return;
-      g.moved = true; if (g.tg) pause();
+      g.moved = true; if (g.tg) { pause(); busy(true); }
     }
     if (!g.tg || !g.base) return;
     e.preventDefault();
@@ -657,12 +659,14 @@ function setupGestures() {
     P.delete(e.pointerId);
     if (!g) return;
     if (P.size) { rebase(); return; }
-    const done = g; g = null;
+    const done = g; g = null; busy(false);
     if (!done.moved && !done.multi && performance.now() - done.t0 < 600 && e.type === 'pointerup') return tap(e);
     if (done.tg && done.moved) commitMove(done.tg);
   };
   const tap = (e) => {
-    if (R.full) { if ($('.room').classList.contains('calm')) return wake(); togglePlay(); return; }
+    // full screen while it plays and the controls are hidden: a tap on empty picture only brings them back
+    if (R.full && $('.room').classList.contains('calm') && !(editable() && hitAt(toFrame(e)))) return wake();
+    if (R.full) wake();
     if (R.marking) { if (!R.marking.zoom) onVideoClick(e); return; }
     const hit = editable() ? hitAt(toFrame(e)) : null;
     if (hit) {
@@ -687,7 +691,8 @@ function setupGestures() {
     const p = toFrame(e);
     // a mouse wheel click is ~100, a trackpad pinch sends many small steps: both end up gentle
     applyMove(tg, base, { k: Math.exp(-clamp(e.deltaY, -60, 60) * 0.004), m0: p, m1: p });
-    wTg = tg; clearTimeout(wT); wT = setTimeout(() => { commitMove(wTg); }, 450);
+    busy(true);
+    wTg = tg; clearTimeout(wT); wT = setTimeout(() => { busy(false); commitMove(wTg); }, 450);
   };
   const stopGesture = (e) => e.preventDefault(); // Safari's own page zoom
   vw.addEventListener('pointerdown', down);
@@ -1028,7 +1033,7 @@ function fixSheet(again, opts = {}) {
     for (const f of e.target.files) { if (f.size > 200 * 1024 * 1024) toast('הקובץ ' + f.name + ' גדול מדי (עד 200MB)'); else files.push(f); }
     e.target.value = ''; sync();
   };
-  const close = () => { scrim.remove(); box.remove(); R.marking = null; $('#markhint').hidden = true; $('#vw').classList.remove('marking'); drawFrame(); };
+  const close = () => { scrim.remove(); box.remove(); R.marking = null; $('#markhint').hidden = true; $('#vw').classList.remove('marking'); $('.room')?.classList.remove('sheeted'); drawFrame(); };
   const zoomNow = () => (R.marking?.zoom && R.marking.zoom.z > 1.02 ? zRect(R.marking.zoom) : null);
   scrim.onclick = close; $('#cancel', box).onclick = close;
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
@@ -1057,7 +1062,14 @@ function fixSheet(again, opts = {}) {
   };
   document.body.append(scrim, box);
   sync();
-  const chosen = $('[data-type][aria-pressed="true"]', box);
+  // in full screen the picture shrinks to the space above the sheet, so you still see what you're marking
+  if (R.full) {
+    const room = $('.room');
+    const fit = () => room.style.setProperty('--sheet-h', box.offsetHeight + 'px');
+    fit(); room.classList.add('sheeted');
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(box);
+  }
+  const chosen =$('[data-type][aria-pressed="true"]', box);
   if (chosen) chosen.scrollIntoView({ block: 'nearest', inline: 'center' });
   setTimeout(() => $('#fixtext', box).focus(), 30);
 }
