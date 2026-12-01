@@ -37,6 +37,8 @@ const I = {
   search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   dl: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   share: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg>',
+  expand: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  shrink: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
   folder: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10H3z"/></svg>',
 };
 
@@ -245,7 +247,7 @@ const isFresh = () => R.p.origin === 'upload' && R.p.current === 1;
 async function renderRoom(id, query) {
   let p;
   try { p = await api('/p/' + id); } catch (e) { $('#root').innerHTML = `<div class="empty gut"><b>הסרטון לא נמצא</b><a class="link" href="#/">לכל הסרטונים</a></div>`; return; }
-  Object.assign(R, { p, tab: 'claude', rate: 1, viewVer: null, marking: null, rec: null, audio: {}, typing: false, glSug: null, playUntil: null, queue: null, sel: null, drag: null, zoomDraft: null, guides: null });
+  Object.assign(R, { p, tab: 'claude', rate: 1, viewVer: null, marking: null, rec: null, audio: {}, typing: false, glSug: null, playUntil: null, queue: null, sel: null, drag: null, zoomDraft: null, guides: null, full: false, calmT: null });
   const root = $('#root');
   root.innerHTML = `
   <div class="room">
@@ -271,6 +273,7 @@ async function renderRoom(id, query) {
         <div class="count" id="count" hidden></div>
         <div class="recb" id="recbadge" hidden><i></i>מקליט</div>
       </div></div>
+      <div class="dock">
       <div class="ctrl gut">
         <div class="tc ltr" id="tc"></div>
         <div class="pb">
@@ -278,11 +281,12 @@ async function renderRoom(id, query) {
           <button class="ib main" id="pp" aria-label="נגן"></button>
           <button class="ib" id="ff" aria-label="פריים קדימה">${I.ff}</button>
         </div>
-        <div class="spd"><button id="spd" class="ltr" aria-label="מהירות">1×</button></div>
+        <div class="spd"><button id="spd" class="ltr" aria-label="מהירות">1×</button><button class="fsb" id="full" aria-label="מסך מלא" title="מסך מלא">${I.expand}</button></div>
       </div>
       <div class="tl gut"><div class="track" id="track" aria-label="ציר הזמן">
         <div class="marks" id="marks"></div><div class="strip" id="strip"></div><div class="vos" id="vos"></div><div class="scenes" id="scenes"></div><div class="head" id="head"></div>
       </div></div>
+      </div>
     </section>
     <section class="sidecol">
       <div class="tabs gut"><div class="seg" role="tablist" id="tabs">
@@ -305,12 +309,22 @@ async function renderRoom(id, query) {
   $('#pp').onclick = () => togglePlay();
   $('#fb').onclick = () => { pause(); seek(R.v.currentTime - 1 / 25); };
   $('#ff').onclick = () => { pause(); seek(R.v.currentTime + 1 / 25); };
+  $('#full').onclick = () => setFull(!R.full);
   $('#spd').onclick = () => { R.rate = R.rate === 1 ? 0.5 : 1; R.v.playbackRate = R.rate; $('#spd').textContent = R.rate === 1 ? '1×' : '½×'; };
   $$('#tabs [data-tab]').forEach((b) => { b.onclick = () => { if (R.rec) return; R.tab = b.dataset.tab; $$('#tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', x === b)); renderPanel(); $('#panel').scrollTop = 0; }; });
   setupTrack();
   const offGestures = setupGestures();
   R.v.addEventListener('ended', () => { if (R.rec) stopRec(); drawFrame(); });
-  R.v.addEventListener('play', drawFrame); R.v.addEventListener('pause', drawFrame);
+  R.v.addEventListener('play', () => { drawFrame(); wake(); }); R.v.addEventListener('pause', () => { drawFrame(); wake(); });
+  $('.stagecol').addEventListener('pointermove', (e) => { if (R.full && e.pointerType === 'mouse') wake(); });
+  // the browser left full screen (Esc, the phone's back button) → leave our full screen too.
+  // While we're asking to enter, a late "left" from the previous time is ignored.
+  const onFsChange = () => {
+    if (document.fullscreenElement) { R.fsAsking = false; return; }
+    if (R.fsOwnExit) { R.fsOwnExit = false; return; } // we left it ourselves
+    if (R.full && !R.fsAsking) setFull(false);
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
   R.v.addEventListener('seeked', drawFrame);
   R.v.addEventListener('loadedmetadata', () => { if (R.pendingSeek != null) { R.v.currentTime = R.pendingSeek; R.pendingSeek = null; } drawFrame(); });
   loadVideo(false);
@@ -322,12 +336,14 @@ async function renderRoom(id, query) {
   const keys = (e) => {
     if (e.target.closest('input,textarea,select,[contenteditable]')) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    if (e.code === 'Escape' && R.full) setFull(false);
+    if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) setFull(!R.full);
   };
   document.addEventListener('keydown', keys);
   const poll = setInterval(pollProject, 2000);
   if (query?.get('brief')) { history.replaceState(null, '', '#/p/' + id); if (!locked()) setTimeout(() => briefSheet(), 300); }
   showCoach();
-  cleanup = () => { cancelAnimationFrame(raf); clearInterval(poll); document.removeEventListener('keydown', keys); offGestures(); stopAllTakes(); if (R.rec) cancelRec(); R.v?.pause(); };
+  cleanup = () => { if (R.full) setFull(false); document.removeEventListener('fullscreenchange', onFsChange); cancelAnimationFrame(raf); clearInterval(poll); document.removeEventListener('keydown', keys); offGestures(); stopAllTakes(); if (R.rec) cancelRec(); R.v?.pause(); };
 }
 
 function loadVideo(keepTime) {
@@ -583,7 +599,7 @@ function setupGestures() {
   const vw = $('#vw');
   const P = new Map(); // fingers on the picture: id -> { x, y } (screen)
   let g = null;
-  const editable = () => !locked() && !R.rec;
+  const editable = () => !locked() && !R.rec && !R.full;
   const two = () => { const [a, b] = [...P.values()]; return { m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
   const fr = (pt) => toFrame({ clientX: pt.x, clientY: pt.y });
   // (re)start from where things are now, whenever a finger is added or lifted
@@ -646,6 +662,7 @@ function setupGestures() {
     if (done.tg && done.moved) commitMove(done.tg);
   };
   const tap = (e) => {
+    if (R.full) { if ($('.room').classList.contains('calm')) return wake(); togglePlay(); return; }
     if (R.marking) { if (!R.marking.zoom) onVideoClick(e); return; }
     const hit = editable() ? hitAt(toFrame(e)) : null;
     if (hit) {
@@ -737,6 +754,40 @@ function drawOverlay(t) {
     if (k !== selbarKey) { selbarKey = k; bar.innerHTML = `<b>${esc(label)}</b>${acts}<button data-act="done">סיום</button>`; }
   }
   $('#gv').hidden = !R.guides?.v; $('#gh').hidden = !R.guides?.h;
+}
+
+/* ---------- full screen: watching the video big ----------
+   The picture fills the screen; play, time and the timeline float over its bottom and fade away while it plays.
+   Where the browser allows it, the browser's own bars hide too, and a wide video turns the phone sideways. */
+function setFull(on) {
+  if (!!R.full === on || (on && R.rec)) return;
+  const room = $('.room'); if (!room) return;
+  R.full = on; R.sel = null;
+  room.classList.toggle('full', on);
+  $('#full').innerHTML = on ? I.shrink : I.expand;
+  $('#full').setAttribute('aria-label', on ? 'יציאה ממסך מלא' : 'מסך מלא'); $('#full').title = on ? 'יציאה ממסך מלא' : 'מסך מלא';
+  if (on) {
+    const el = document.documentElement;
+    if (el.requestFullscreen && !document.fullscreenElement) {
+      R.fsAsking = true;
+      el.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+        R.fsAsking = false;
+        const v = curVer(); if (coarse() && v && v.width > v.height) screen.orientation?.lock?.('landscape').catch(() => {});
+      }).catch(() => { R.fsAsking = false; });
+    }
+    wake();
+  } else {
+    try { screen.orientation?.unlock?.(); } catch {}
+    if (document.fullscreenElement) { R.fsOwnExit = true; document.exitFullscreen().catch(() => { R.fsOwnExit = false; }); }
+    clearTimeout(R.calmT); room.classList.remove('calm');
+  }
+  drawFrame();
+}
+// show the controls; while the video plays, they fade out again after a moment
+function wake() {
+  const room = $('.room'); if (!room || !R.v) return;
+  room.classList.remove('calm'); clearTimeout(R.calmT);
+  if (R.full && !R.v.paused) R.calmT = setTimeout(() => { if (R.full && !R.v.paused) room.classList.add('calm'); }, 2500);
 }
 
 // The first time in the room: one line on what the fingers can do on the picture.
