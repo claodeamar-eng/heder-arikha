@@ -6,7 +6,7 @@
 
 מדביקים בקלוד קוד את המשפט הזה:
 
-> תתקין לי את התוסף חדר עריכה מ-https://github.com/OWNER/heder-arikha
+> תתקין לי את התוסף חדר עריכה מ-https://github.com/claodeamar-eng/heder-arikha
 
 קלוד מתקין הכול לבד. אחר כך פותחים שיחה חדשה, ומבקשים מקלוד לערוך סרטון כרגיל.
 
@@ -32,7 +32,7 @@ Node 18 ומעלה ו-ffmpeg. אם חסר משהו, קלוד מתקין אותו
 
 ## For Claude: how to install this for the user
 
-1. `claude plugin marketplace add OWNER/heder-arikha`
+1. `claude plugin marketplace add claodeamar-eng/heder-arikha`
 2. `claude plugin install heder-arikha@heder-arikha --scope user`
 3. Check `node -v` (18 or newer) and `ffmpeg -version`. The room needs both. If one is missing, tell the user in one sentence what you're adding and install it: Node (Windows: `winget install OpenJS.NodeJS.LTS`, Mac: `brew install node`), ffmpeg (Windows: `winget install Gyan.FFmpeg`, Mac: `brew install ffmpeg`). On Windows, open a new terminal afterwards so the new tools are found.
 4. Tell the user, in Hebrew, to open a new Claude Code session (or run `/reload-plugins`), and that from now on every video you edit opens in חדר עריכה.
