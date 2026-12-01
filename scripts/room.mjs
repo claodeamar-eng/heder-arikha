@@ -58,14 +58,18 @@ function feedbackText(p) {
   const L = [];
   L.push(`# חדר עריכה · round ${p.round} · "${p.title}" (project ${p.id})`);
   L.push(`Current video (version ${p.current}): ${path.join(dir, v.file)}  [${v.width}x${v.height}, ${v.duration}s]`);
-  if (v.source) L.push(`Original file you rendered: ${v.source}`);
+  const fresh = p.origin === 'upload' && p.current === 1;
+  if (fresh) {
+    L.push('**This is the user\'s own video, uploaded from their gallery. It is a new editing job, not a fix: edit it according to the requests below.**');
+    L.push('Read the room settings first (ROOM settings) and follow them. Deliver a clean video + captions/scenes/texts files as usual.');
+  } else if (v.source) L.push(`Original file you rendered: ${v.source}`);
   L.push('');
-  L.push('## Fixes for you (apply every one, then reply to each by id)');
+  L.push(fresh ? '## What the user wants (do all of it, then reply to each by id)' : '## Fixes for you (apply every one, then reply to each by id)');
   const TYPES = { shorten: 'shorten', lengthen: 'lengthen', image: 'replace an image', text: 'change text', move: 'move something', sound: 'sound/music', transition: 'transition', color: 'colors' };
   for (const f of round) {
     let where = f.kind === 'at' ? `at ${fmt(f.t)}` : f.kind === 'range' ? `range ${fmt(f.t)}–${fmt(f.e)}`
       : f.kind === 'scene' ? `scene "${f.scene}" (${fmt(f.t)}–${fmt(f.e)})`
-      : f.kind === 'text' ? `on-screen text ${fmt(f.t)}–${fmt(f.e)}` : f.kind === 'free' ? 'free writing (whole video)' : 'whole video';
+      : f.kind === 'text' ? `on-screen text ${fmt(f.t)}–${fmt(f.e)}` : f.kind === 'free' ? (fresh ? 'the user\'s request for the whole video' : 'free writing (whole video)') : 'whole video';
     let line = f.kind === 'text'
       ? `- [${f.id}] ${where}: change the text "${f.from}" to exactly "${f.to}"`
       : `- [${f.id}] ${where}${f.type ? ` (${TYPES[f.type] || f.type})` : ''}: "${f.text}"`;

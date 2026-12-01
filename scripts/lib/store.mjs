@@ -64,7 +64,7 @@ export function summary(p) {
   const v = p.versions.find((x) => x.n === p.current) || p.versions.at(-1);
   return {
     id: p.id, title: p.title, status: p.status, current: p.current, versions: p.versions.length,
-    updatedAt: p.updatedAt, thumb: v?.thumb, open: p.fixes.filter((f) => f.status === 'open').length + (p.free ? 1 : 0),
+    updatedAt: p.updatedAt, thumb: v?.thumb, origin: p.origin || 'claude', open: p.fixes.filter((f) => f.status === 'open').length + (p.free ? 1 : 0),
     duration: v?.duration,
   };
 }
@@ -93,7 +93,7 @@ async function importVersion(p, n, video, captionsFile, extra = {}) {
   return { version: { n, file, thumb, strip: fs.existsSync(path.join(dir, strip)) ? strip : null, ...meta, source: path.resolve(video), captions: captionsFile ? `v${n}.captions.json` : null, scenes, texts, createdAt: Date.now() }, caps };
 }
 
-export async function createProject({ video, captions, title, scenes, texts }) {
+export async function createProject({ video, captions, title, scenes, texts, origin = 'claude' }) {
   ensureDirs();
   const id = newId();
   fs.mkdirSync(path.join(projDir(id), 'snaps'), { recursive: true });
@@ -101,11 +101,11 @@ export async function createProject({ video, captions, title, scenes, texts }) {
   const p = {
     id, title: title || path.basename(video, path.extname(video)), createdAt: Date.now(), updatedAt: Date.now(), rev: 0,
     status: 'waiting', round: 0, handledRound: 0, current: 1, versions: [], fixes: [], free: '', caps: [], takes: [],
-    ready: null, sources: [],
+    ready: null, sources: [], origin,
   };
   const { version, caps } = await importVersion(p, 1, video, captions, { scenes, texts });
   p.versions.push(version);
-  p.sources.push(version.source);
+  if (origin === 'claude') p.sources.push(version.source);
   p.caps = caps.map((c) => ({ ...c, orig: c.x }));
   saveProject(p);
   return p;

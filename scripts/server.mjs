@@ -2,8 +2,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WEB_DIR, READY_DIR, ASSETS_DIR, SERVER_FILE, VERSION, ensureDirs, writeJsonAtomic } from './lib/paths.mjs';
-import { getProject, saveProject, listProjects, summary, getSettings, saveSettings, projDir, nextFixId } from './lib/store.mjs';
+import { WEB_DIR, READY_DIR, ASSETS_DIR, DATA_DIR, SERVER_FILE, VERSION, ensureDirs, writeJsonAtomic } from './lib/paths.mjs';
+import { getProject, saveProject, listProjects, summary, getSettings, saveSettings, projDir, nextFixId, createProject } from './lib/store.mjs';
 import { startExport, exportStatus } from './lib/exporter.mjs';
 import { downloadGoogleFont, saveUploadedFont } from './lib/fonts.mjs';
 import { reveal } from './lib/media.mjs';
@@ -91,6 +91,25 @@ async function api(req, res, parts, url) {
       const s = getSettings(); s.fonts[which] = f;
       return send(res, 200, saveSettings({ fonts: s.fonts }));
     }
+  }
+
+  // The user brings their own video (from the gallery or a folder). Streamed to disk, so big files are fine.
+  if (a === 'upload' && M === 'POST') {
+    const name = String(url.searchParams.get('name') || 'סרטון.mp4').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(-80) || 'video.mp4';
+    const up = path.join(DATA_DIR, 'uploads'); fs.mkdirSync(up, { recursive: true });
+    const tmp = path.join(up, Date.now().toString(36) + '-' + name);
+    const LIMIT = 4 * 1024 ** 3; let n = 0;
+    await new Promise((resolve, reject) => {
+      const out = fs.createWriteStream(tmp);
+      req.on('data', (c) => { n += c.length; if (n > LIMIT) { req.destroy(); out.destroy(); reject(new Error('הסרטון גדול מדי (עד 4GB)')); } });
+      req.pipe(out); out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
+    });
+    try {
+      const title = String(url.searchParams.get('title') || '').trim() || name.replace(/\.[^.]+$/, '');
+      const p = await createProject({ video: tmp, title, origin: 'upload' });
+      return send(res, 200, p);
+    } catch (e) { return fail(res, 400, 'לא הצלחתי לפתוח את הסרטון הזה. אולי הוא פגום, או בפורמט שלא נתמך.'); }
+    finally { fs.rmSync(tmp, { force: true }); }
   }
 
   if (a === 'p' && b) {

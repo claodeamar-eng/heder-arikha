@@ -5,7 +5,7 @@ description: חדר עריכה (the video review room). Use it whenever you fini
 
 # חדר עריכה
 
-Every video you make for this user is reviewed in a local Hebrew web room. The user marks fixes for you (on a moment, a range, the whole video, or free writing), fixes caption text and records voiceover themselves, then sends everything to you in one click. You fix, send a new version, and repeat until they press "הסרטון מוכן". The room then joins your clean video, the captions and their voiceover into one final MP4.
+Every video you make for this user is reviewed in a local Hebrew web room. The user can also start there: upload their own video from the gallery, write what they want done with it, and send it to you. The user marks fixes for you (on a moment, a range, the whole video, or free writing), fixes caption text and records voiceover themselves, then sends everything to you in one click. You fix, send a new version, and repeat until they press "הסרטון מוכן". The room then joins your clean video, the captions and their voiceover into one final MP4.
 
 Talk to the user in Hebrew, in short, simple sentences, no technical words. They never type commands; you run everything.
 
@@ -101,7 +101,7 @@ The user approves it in the room with one tap. Approved rules show up in `ROOM s
 
 | The user says | You run |
 |---|---|
-| "עבור על התיקונים", "מה ביקשתי לתקן" | `ROOM pending`, then continue from step 4 for each project it prints |
+| "עבור על התיקונים", "מה ביקשתי לתקן", "העליתי סרטון לחדר", "שלחתי לך סרטון" | `ROOM pending`, then continue from step 4 for each project it prints. A project marked as the user's own uploaded video is a new editing job: edit it from scratch according to their requests, then deliver with `ROOM version` like any fix round. |
 | "פתח את חדר עריכה" | `ROOM url` |
 | "הגדרות", change logo, colors, fonts or caption style | `ROOM url --settings` and tell them it's all there |
 | "מה יש בחדר?" | `ROOM status` |

@@ -69,6 +69,13 @@ textarea.field{min-height:92px;resize:vertical}
 .search{position:relative}
 .search svg{position:absolute;top:50%;transform:translateY(-50%);right:12px;color:var(--muted)}
 .search input{padding-right:40px}
+.newvid{display:flex;align-items:center;gap:12px;background:var(--orange);color:var(--night);border-radius:16px;padding:14px 16px;cursor:pointer}
+.newvid:hover{background:var(--orange-deep)}
+.newvid svg{width:26px;height:26px}
+.newvid span{display:grid}
+.newvid b{font-size:18px;font-weight:800}
+.newvid small{font-size:15px;font-weight:600;opacity:.85}
+.types.wrap{flex-wrap:wrap;overflow:visible}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
 .card{display:grid;gap:8px;text-align:right;border-radius:14px;padding:8px;background:var(--panel);align-content:start}
 .card:hover{background:var(--panel2)}
@@ -156,7 +163,7 @@ textarea.field{min-height:92px;resize:vertical}
 .thumb{width:36px;height:52px;border-radius:6px;object-fit:cover;background:var(--panel2);display:grid;place-items:center;color:var(--muted)}
 .when{font-size:14px;color:var(--muted);font-weight:600}
 .when .t{color:var(--orange);font-weight:700}
-.what{font-size:16px;overflow-wrap:anywhere}
+.what{font-size:16px;overflow-wrap:anywhere;white-space:pre-line}
 .reply{font-size:15px;color:var(--good);margin-top:2px}
 .small{color:var(--muted);width:34px;height:34px;display:grid;place-items:center;border-radius:8px}
 .small:hover{background:var(--panel2);color:var(--cream)}

@@ -142,7 +142,7 @@ async function route() {
     location.replace('#/welcome?next=' + encodeURIComponent('#/' + path)); return;
   }
   if (parts[0] === 'p' && parts[1] && parts[2] === 'ready') return renderReady(parts[1]);
-  if (parts[0] === 'p' && parts[1]) return renderRoom(parts[1]);
+  if (parts[0] === 'p' && parts[1]) return renderRoom(parts[1], new URLSearchParams(query || ''));
   if (parts[0] === 'settings') return renderSettings(false);
   if (parts[0] === 'welcome') return renderSettings(true, new URLSearchParams(query || '').get('next') || '#/');
   return renderList();
@@ -162,12 +162,14 @@ function renderList() {
   root.innerHTML = `
   <div class="list-page gut">
     <div class="list-top"><h1>חדר עריכה</h1><button class="ib" id="toSettings" aria-label="הגדרות">${I.gear}</button></div>
+    <label class="newvid" for="newIn">${I.plus}<span><b>סרטון חדש</b><small>מעלים מהגלריה, כותבים מה לעשות, וקלוד עורך</small></span><input type="file" id="newIn" accept="video/*" hidden></label>
     <div class="search">${I.search}<input class="field" id="q" placeholder="חיפוש לפי שם" aria-label="חיפוש לפי שם"></div>
     <div class="seg" role="tablist" id="ltabs"></div>
     <div id="cards"></div>
   </div>`;
   $('#toSettings').onclick = () => { location.hash = '#/settings'; };
   $('#q').oninput = (e) => { q = e.target.value.trim(); draw(); };
+  $('#newIn').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) newVideo(f); };
   function draw() {
     const groups = { waiting: [], sent: [], ready: [] };
     for (const p of S.projects) (groups[p.status] || groups.waiting).push(p);
@@ -176,7 +178,7 @@ function renderList() {
     $$('#ltabs button').forEach((b) => { b.onclick = () => { tab = b.dataset.t; try { sessionStorage.setItem('heder-tab', tab); } catch {} draw(); }; });
     const list = groups[tab].filter((p) => !q || p.title.includes(q));
     const empty = {
-      waiting: ['אין סרטונים שמחכים לך', 'כשקלוד מסיים לערוך סרטון, הוא מופיע כאן לבד.'],
+      waiting: ['אין סרטונים שמחכים לך', 'כשקלוד מסיים לערוך סרטון, הוא מופיע כאן לבד. אפשר גם להעלות סרטון משלך ב"סרטון חדש".'],
       sent: ['קלוד לא עובד עכשיו על אף סרטון', 'סרטונים ששלחת לתיקון יופיעו כאן עד שהגרסה החדשה מגיעה.'],
       ready: ['עוד אין סרטונים מוכנים', 'סרטון שלחצת עליו "הסרטון מוכן" נשמר כאן ובתיקייה "מוכנים".'],
     }[tab];
@@ -197,6 +199,30 @@ function renderList() {
   cleanup = () => clearInterval(t);
 }
 
+/* A new video from the gallery: upload it, then open it in the room with "what to do" ready to fill. */
+function uploadVideo(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/upload?name=' + encodeURIComponent(file.name || 'video.mp4'));
+    x.setRequestHeader('X-Heder', '1');
+    x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(d) : reject(new Error(d.error || 'ההעלאה לא הצליחה')); };
+    x.onerror = () => reject(new Error('ההעלאה לא הצליחה. בדוק שהחדר פתוח ונסה שוב.'));
+    x.send(file);
+  });
+}
+async function newVideo(file) {
+  const scrim = h('<div class="scrim"></div>');
+  const box = h(`<div class="sheet modal gut" role="dialog" aria-modal="true" aria-label="מעלה סרטון"><h2>מעלה את הסרטון</h2><p class="hint">${esc(file.name || '')}</p><div class="bar"><i id="upbar"></i></div><p class="hint" id="upst">0%</p></div>`);
+  document.body.append(scrim, box);
+  try {
+    const p = await uploadVideo(file, (r) => { $('#upbar').style.width = Math.round(r * 100) + '%'; $('#upst').textContent = r < 1 ? Math.round(r * 100) + '%' : 'מכין את הסרטון בחדר…'; });
+    scrim.remove(); box.remove();
+    location.hash = `#/p/${p.id}?brief=1`;
+  } catch (e) { scrim.remove(); box.remove(); toast(e.message, 4500); }
+}
+
 /* =====================================================================
    ROOM
    ===================================================================== */
@@ -206,7 +232,8 @@ const openFixes = () => R.p.fixes.filter((f) => f.status === 'open');
 const openCount = () => openFixes().length + ((R.p.free || '').trim() ? 1 : 0);
 const locked = () => R.p.status === 'sent';
 
-async function renderRoom(id) {
+const isFresh = () => R.p.origin === 'upload' && R.p.current === 1;
+async function renderRoom(id, query) {
   let p;
   try { p = await api('/p/' + id); } catch (e) { $('#root').innerHTML = `<div class="empty gut"><b>הסרטון לא נמצא</b><a class="link" href="#/">לכל הסרטונים</a></div>`; return; }
   Object.assign(R, { p, tab: 'claude', rate: 1, viewVer: null, marking: null, rec: null, audio: {}, typing: false, glSug: null, playUntil: null, queue: null });
@@ -280,6 +307,7 @@ async function renderRoom(id) {
   };
   document.addEventListener('keydown', keys);
   const poll = setInterval(pollProject, 2000);
+  if (query?.get('brief')) { history.replaceState(null, '', '#/p/' + id); if (!locked()) setTimeout(() => briefSheet(), 300); }
   cleanup = () => { cancelAnimationFrame(raf); clearInterval(poll); document.removeEventListener('keydown', keys); stopAllTakes(); if (R.rec) cancelRec(); R.v?.pause(); };
 }
 
@@ -474,7 +502,7 @@ function whereLabel(f) {
   if (f.kind === 'range') return `קטע <span class="t ltr">${fmt(f.t)}–${fmt(f.e)}</span>`;
   if (f.kind === 'scene') return `סצנה: <span class="t">${esc(f.scene)}</span>`;
   if (f.kind === 'text') return `טקסט על המסך · <span class="t ltr">${fmt(f.t)}</span>`;
-  if (f.kind === 'free') return 'כתיבה חופשית';
+  if (f.kind === 'free') return f.brief || (R.p && isFresh()) ? 'מה לעשות עם הסרטון' : 'כתיבה חופשית';
   return 'כל הסרטון';
 }
 function fixThumb(f) {
@@ -511,7 +539,9 @@ function panelClaude(panel) {
   const open = openFixes();
   let html = suggestionsHTML();
   if (locked()) {
-    html += `<div class="banner"><b>נשלח לקלוד</b><span class="hint">קלוד מתקן עכשיו ${sent.length} ${sent.length === 1 ? 'דבר' : 'דברים'}. החדר יתעדכן לבד כשהגרסה החדשה מוכנה.</span></div>`;
+    html += isFresh()
+      ? `<div class="banner"><b>נשלח לקלוד</b><span class="hint">כדי שקלוד יתחיל לעבוד, כתוב לו בצ'אט: <b>"עבור על התיקונים"</b>. הסרטון הערוך ייכנס לכאן לבד.</span></div>`
+      : `<div class="banner"><b>נשלח לקלוד</b><span class="hint">קלוד מתקן עכשיו ${sent.length} ${sent.length === 1 ? 'דבר' : 'דברים'}. החדר יתעדכן לבד כשהגרסה החדשה מוכנה. אם קלוד לא עובד כרגע, כתוב לו: "עבור על התיקונים".</span></div>`;
     html += `<div class="items">${sent.map((f) => itemHTML(f, false)).join('')}</div>`;
     panel.innerHTML = html; bindSuggestions(panel); bindItems(panel); return;
   }
@@ -519,16 +549,20 @@ function panelClaude(panel) {
     html += `<div class="sec-h"><span>מה קלוד תיקן בגרסה ${p.current}</span>${lastDone.some((f) => f.t != null) ? '<button class="link" id="playAll">נגן את כל התיקונים</button>' : ''}</div>`;
     html += `<div class="items">${lastDone.map((f) => itemHTML(f, true)).join('')}</div>`;
   }
-  html += `<div class="row2"><button class="ghost hot" id="addfix">${I.plus}<span>תיקון ב-<span class="ltr" id="addT">${fmt(R.v.currentTime)}</span></span></button><button class="ghost" id="freew">${I.pen}כתיבה חופשית</button></div>`;
+  if (isFresh() && !(p.free || '').trim()) {
+    html += `<div class="banner sugg"><b>זה הסרטון שהעלית</b><span class="hint">כתוב לקלוד מה לעשות איתו. אפשר גם לעצור על רגעים ולהוסיף הערות עליהם.</span><div class="acts"><button class="yes" id="brief">מה לעשות עם הסרטון</button></div></div>`;
+  }
+  html += `<div class="row2"><button class="ghost hot" id="addfix">${I.plus}<span>${isFresh() ? 'הערה ב-' : 'תיקון ב-'}<span class="ltr" id="addT">${fmt(R.v.currentTime)}</span></span></button><button class="ghost" id="freew">${I.pen}${isFresh() ? 'מה לעשות' : 'כתיבה חופשית'}</button></div>`;
   if (open.length || (p.free || '').trim()) {
-    html += `<div class="sec-h"><span>יישלחו לקלוד</span></div><div class="items">${open.map((f) => itemHTML(f, false, true)).join('')}${(p.free || '').trim() ? itemHTML({ id: '__free', kind: 'free', text: p.free }, false, true) : ''}</div>`;
-  } else if (!lastDone.length) {
+    html += `<div class="sec-h"><span>יישלחו לקלוד</span></div><div class="items">${(p.free || '').trim() && isFresh() ? itemHTML({ id: '__free', kind: 'free', text: p.free, brief: true }, false, true) : ''}${open.map((f) => itemHTML(f, false, true)).join('')}${(p.free || '').trim() && !isFresh() ? itemHTML({ id: '__free', kind: 'free', text: p.free }, false, true) : ''}</div>`;
+  } else if (!lastDone.length && !isFresh()) {
     html += `<p class="hint">עוצרים על רגע שלא אהבת ולוחצים "+ תיקון". אפשר גם על קטע שלם או על כל הסרטון. הכול נשלח לקלוד יחד, בלחיצה אחת.</p>`;
   }
   panel.innerHTML = html;
   bindSuggestions(panel); bindItems(panel);
   $('#addfix').onclick = () => fixSheet();
   $('#freew').onclick = () => freeSheet();
+  if ($('#brief')) $('#brief').onclick = () => briefSheet();
   if ($('#playAll')) $('#playAll').onclick = () => playAllFixes(lastDone);
 }
 function itemHTML(f, isDone, editable) {
@@ -656,8 +690,42 @@ async function snapFix(f) {
   if (R.tab === 'claude') renderPanel();
 }
 
+// "What to do with this video": the request for a video the user uploaded themselves.
+const ASKS = ['לחתוך לרילס קצר', 'להוסיף כתוביות', 'להוסיף מוזיקה', 'להוריד היסוסים ושתיקות', 'להוסיף כותרת בפתיחה', 'להוסיף את הלוגו שלי בסוף', 'לשפר צבעים ותאורה'];
+function briefSheet() {
+  if (locked()) return;
+  pause();
+  const scrim = h('<div class="scrim"></div>');
+  const box = h(`<div class="sheet gut" role="dialog" aria-modal="true" aria-label="מה לעשות עם הסרטון"><h2>מה לעשות עם הסרטון?</h2>
+    <input class="field" id="btitle" placeholder="שם לסרטון (לא חובה)" value="${esc(R.p.title)}">
+    <div class="types wrap">${ASKS.map((a) => `<button data-ask="${esc(a)}">${esc(a)}</button>`).join('')}</div>
+    <textarea class="field" id="btext" placeholder="כתוב במילים שלך מה אתה רוצה. למשל: רילס של 30 שניות, אנרגטי, עם הקטע הכי חזק בהתחלה">${esc(R.p.free || '')}</textarea>
+    <p class="hint">אפשר גם לסגור, לעצור על רגעים בסרטון ולהוסיף הערות עליהם. הכול נשלח לקלוד יחד.</p>
+    <div class="acts"><button class="primary" id="ok">שמור</button><button class="secondary" id="cancel">ביטול</button></div></div>`);
+  const ta = $('#btext', box);
+  const lines = () => ta.value.split('\n').map((l) => l.trim()).filter(Boolean);
+  const sync = () => { const L = lines(); $$('[data-ask]', box).forEach((b) => b.setAttribute('aria-pressed', String(L.includes(b.dataset.ask)))); };
+  $$('[data-ask]', box).forEach((b) => { b.onclick = () => {
+    const L = lines(); const a = b.dataset.ask;
+    ta.value = (L.includes(a) ? L.filter((l) => l !== a) : [...L, a]).join('\n') + (L.includes(a) ? '' : '\n');
+    sync(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  }; });
+  ta.oninput = sync;
+  const close = () => { scrim.remove(); box.remove(); };
+  scrim.onclick = close; $('#cancel', box).onclick = close;
+  $('#ok', box).onclick = async () => {
+    R.p.free = ta.value.trim(); const t = $('#btitle', box).value.trim(); if (t) R.p.title = t;
+    close(); await save(['free', 'title']); renderAll();
+    if (R.p.free) toast('נשמר. כשתסיים, לחץ "שלח לקלוד".');
+  };
+  document.body.append(scrim, box);
+  sync();
+  setTimeout(() => ta.focus(), 30);
+}
+
 function freeSheet() {
   if (locked()) return;
+  if (isFresh()) return briefSheet();
   pause();
   const scrim = h('<div class="scrim"></div>');
   const box = h(`<div class="sheet gut" role="dialog" aria-modal="true" aria-label="כתיבה חופשית"><h2>כתיבה חופשית</h2>
@@ -797,16 +865,19 @@ async function stopRec() {
 /* bottom bar */
 function renderBottom() {
   const b = $('#bottom'); const n = openCount();
-  if (locked()) { b.innerHTML = '<button class="primary" disabled>קלוד מתקן…</button>'; return; }
-  if (R.p.status === 'ready' && R.p.ready) {
-    b.innerHTML = `<button class="primary" id="toReady">לסרטון המוכן</button>${n ? '<button class="secondary" id="send">שלח לקלוד</button>' : ''}`;
+  if (locked()) { b.innerHTML = `<button class="primary" disabled>${isFresh() ? 'קלוד עורך…' : 'קלוד מתקן…'}</button>`; return; }
+  if (R.p.status === 'ready' && R.p.ready && !n) {
+    b.innerHTML = `<button class="primary" id="toReady">לסרטון המוכן</button>`;
     $('#toReady').onclick = () => { location.hash = `#/p/${R.p.id}/ready`; };
-    if ($('#send')) $('#send').onclick = sendToClaude;
     return;
   }
+  // One button at a time: anything waiting for Claude → "שלח לקלוד". Nothing → the video is done.
   if (n) {
-    b.innerHTML = `<button class="primary" id="send">שלח לקלוד · ${n} ${n === 1 ? 'תיקון' : 'תיקונים'}</button><button class="secondary" id="ready">הסרטון מוכן</button>`;
-    $('#send').onclick = sendToClaude; $('#ready').onclick = goReady;
+    b.innerHTML = `<button class="primary" id="send">שלח לקלוד${n > 1 ? ` · ${n} תיקונים` : ''}</button>`;
+    $('#send').onclick = sendToClaude;
+  } else if (isFresh()) {
+    b.innerHTML = `<button class="primary" id="brief2">${I.pen}כתוב מה לעשות עם הסרטון</button>`;
+    $('#brief2').onclick = briefSheet;
   } else {
     b.innerHTML = `<button class="primary" id="ready">הסרטון מוכן</button>`;
     $('#ready').onclick = goReady;
@@ -814,7 +885,11 @@ function renderBottom() {
 }
 async function sendToClaude() {
   await chain;
-  try { R.p = await api(`/p/${R.p.id}/send`, { method: 'POST' }); renderAll(); toast('נשלח לקלוד. החדר יתעדכן לבד כשהגרסה החדשה מוכנה.', 4000); }
+  const fresh = isFresh();
+  try {
+    R.p = await api(`/p/${R.p.id}/send`, { method: 'POST' }); renderAll();
+    toast(fresh ? 'נשלח. עכשיו כתוב לקלוד בצ\'אט: "עבור על התיקונים", והוא יתחיל לערוך.' : 'נשלח לקלוד. החדר יתעדכן לבד כשהגרסה החדשה מוכנה.', 5000);
+  }
   catch (e) { toast(e.message); }
 }
 async function goReady() {
